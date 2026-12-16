@@ -52,9 +52,9 @@ flowchart LR
 1. **Prétraitement** : correction optionnelle de l'éclairage (niveaux de gris,
    égalisation d'histogramme, CLAHE) pour aider le détecteur dans les images sombres.
 2. **Détection** : on cherche où sont les visages. Deux détecteurs au choix :
-   - **Haar** (`--detector haar`) : méthode classique de Viola-Jones, très rapide (~20 ms par image),
+   - **Haar** (`--detector haar`) : méthode classique de Viola-Jones, très rapide (~18 ms par image),
      efficace sur des visages de face et bien éclairés ;
-   - **DNN** (`--detector dnn`) : petit réseau de neurones SSD ResNet-10, plus lent (~80–120 ms)
+   - **DNN** (`--detector dnn`) : petit réseau de neurones SSD ResNet-10, plus lent (~70–105 ms)
      mais plus robuste aux visages de profil, petits ou mal éclairés.
 3. **Association** : la détection coûte cher, elle n'est donc faite que **toutes les 15 images**
    (réglable). À ce moment-là, chaque visage détecté est rattaché à la piste existante qui lui
@@ -63,8 +63,8 @@ flowchart LR
    même visage (cas typique après un croisement) sont supprimées.
 4. **Suivi** : entre deux détections, chaque visage est suivi par son propre **tracker**
    OpenCV, beaucoup plus rapide qu'une détection :
-   - **KCF** (`--tracker kcf`) : très rapide (~23 images/s), adapté aux mouvements réguliers ;
-   - **CSRT** (`--tracker csrt`) : plus lent (~6,5 images/s) mais plus précis quand le visage
+   - **KCF** (`--tracker kcf`) : très rapide (~22 images/s), adapté aux mouvements réguliers ;
+   - **CSRT** (`--tracker csrt`) : plus lent (~6,3 images/s) mais plus précis quand le visage
      tourne, se déforme ou est partiellement caché.
    Une piste qui échoue 8 fois de suite est abandonnée.
 5. **Sorties** : rectangles verts et numéros dessinés sur l'image, vitesse (FPS) affichée,
@@ -354,20 +354,24 @@ Les détails, tableaux complets et analyses sont dans les README de chaque appli
 
 ### Suivi de visages (séquence synthétique, 50 images 320×240, CPU)
 
-| Détecteur | Tracker | F1 détection | IoU moyen | Succès du suivi | Temps de détection |
-| --- | --- | --- | --- | --- | --- |
-| Haar | KCF | 0,93 | 0,83 | 0,86 | ~19 ms |
-| Haar | CSRT | 0,93 | 0,83 | 0,82 | ~17 ms |
-| DNN | KCF | 0,93 | 0,74 | 0,75 | ~117 ms |
-| DNN | CSRT | 0,93 | 0,74 | 0,84 | ~77 ms |
+| Détecteur | Tracker | F1 détection | IoU moyen | Succès du suivi | Changements d'ID | Temps de détection | Vitesse du pipeline |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Haar | KCF | 0,93 | 0,83 | 0,85 | 1 | ~18 ms | ~23 img/s |
+| Haar | CSRT | 0,93 | 0,83 | 0,81 | 5 | ~18 ms | ~7 img/s |
+| DNN | KCF | 0,93 | 0,74 | 0,73 | 1 | ~103 ms | ~23 img/s |
+| DNN | CSRT | 0,93 | 0,74 | 0,83 | 6 | ~73 ms | ~8 img/s |
 
 À retenir :
 - **Haar + KCF** est la combinaison la plus rapide et la plus stable sur des visages de face bien éclairés ;
 - **DNN** et **CSRT** deviennent intéressants sur des visages de profil, petits, mal éclairés ou partiellement cachés ;
 - l'égalisation d'histogramme **n'aide pas** sur la séquence assombrie testée, surtout pour le DNN.
 
-*Ces chiffres ont été mesurés avant l'ajout de la suppression des pistes en double ;
-relancez `python main.py --evaluate` pour les mettre à jour.*
+- la suppression des pistes en double a **divisé par deux les changements d'ID avec CSRT**
+  (de 10 à 5–6).
+
+*Mesures du 16/12/2026 sur CPU, après la suppression des pistes en double.
+Pour les reproduire : `cd face_tracking` puis `python main.py --evaluate`
+(résultats dans `outputs/evaluation/`).*
 
 ### OCR (72 reçus synthétiques de test)
 
