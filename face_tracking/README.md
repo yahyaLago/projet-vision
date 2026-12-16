@@ -138,9 +138,10 @@ sur un visage vraiment sous-exposé, et se désactive dans `config.yaml`.
 
 - KCF ne gère pas le changement d'échelle. Un visage qui s'approche finit par
   sortir du filtre.
-- La ré-association par IoU échoue si deux visages se croisent : l'identifiant
-  peut suivre la mauvaise tête. Un appariement par apparence (ReID) réduirait
-  ces échanges.
+- La ré-association par IoU échoue si deux visages se croisent : le tracker
+  d'une piste peut sauter sur l'autre visage. La piste en double est supprimée
+  à la ré-détection suivante, mais le visage caché reçoit un nouvel identifiant
+  quand il réapparaît. Un appariement par apparence (ReID) réduirait ces échanges.
 - Le banc synthétique n'est pas YouTube Faces. Il fixe le protocole et donne
   des chiffres reproductibles ; il ne remplace pas les profils et les coupures
   du jeu réel.
