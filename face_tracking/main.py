@@ -1,0 +1,112 @@
+"""Interface en ligne de commande du suivi de visages.
+
+Examples:
+    python main.py --source synthetic --detector haar --tracker kcf --save
+    python main.py --source 0 --detector dnn --tracker csrt --redetect-every 10
+    python main.py --evaluate
+    python main.py --download-models
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from src.detection import ensure_dnn_models
+from src.evaluation import run_evaluation
+from src.inference import run_inference
+from src.utils import load_config, setup_logging
+
+LOGGER = logging.getLogger("main")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construit le parseur d'arguments.
+
+    Returns:
+        Parseur configuré. Les valeurs par défaut viennent de ``config.yaml``
+        lorsque l'argument est omis.
+    """
+    parser = argparse.ArgumentParser(
+        description="Detection et suivi de visages en video."
+    )
+    parser.add_argument(
+        "--config", default=None, help="Chemin alternatif du fichier YAML."
+    )
+    parser.add_argument(
+        "--source", default=None, help="synthetic, indice webcam, video ou dossier."
+    )
+    parser.add_argument("--detector", choices=["haar", "dnn"], default=None)
+    parser.add_argument("--tracker", choices=["kcf", "csrt"], default=None)
+    parser.add_argument(
+        "--redetect-every", type=int, default=None, dest="redetect_every"
+    )
+    parser.add_argument(
+        "--save", action="store_true", help="Exporte video, CSV et figures."
+    )
+    parser.add_argument(
+        "--no-display", action="store_true", help="N'ouvre pas de fenetre."
+    )
+    parser.add_argument("--max-frames", type=int, default=None)
+    parser.add_argument(
+        "--download-models", action="store_true", help="Telecharge les poids SSD."
+    )
+    parser.add_argument(
+        "--evaluate", action="store_true", help="Lance le banc d'essai comparatif."
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Point d'entrée.
+
+    Args:
+        argv: Arguments. ``None`` lit la ligne de commande.
+
+    Returns:
+        Code de sortie, 0 si le traitement aboutit.
+
+    Raises:
+        FileNotFoundError: Configuration, source ou poids introuvables.
+        ValueError: Argument ou frame incompatible avec le pipeline.
+    """
+    args = build_parser().parse_args(argv)
+    config = load_config(args.config)
+    setup_logging(config)
+    if args.download_models:
+        prototxt, weights = ensure_dnn_models(config)
+        LOGGER.info("Poids prets : %s | %s", prototxt, weights)
+        return 0
+    if args.evaluate:
+        outputs = run_evaluation(config)
+        for name, path in outputs.items():
+            LOGGER.info("Sortie %s : %s", name, path)
+        return 0
+    save = True if args.save else None
+    display = False if args.no_display else None
+    result = run_inference(
+        config,
+        source=args.source,
+        detector_name=args.detector,
+        tracker_name=args.tracker,
+        redetect_every=args.redetect_every,
+        save=save,
+        display=display,
+        max_frames=args.max_frames,
+    )
+    LOGGER.info(
+        "Termine : %s frames, %.2f FPS, %s pistes.",
+        result.frames,
+        result.mean_fps,
+        result.tracks_seen,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

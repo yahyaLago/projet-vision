@@ -1,0 +1,98 @@
+# Configuration du projet "OCR-Based Information Extraction from Images and PDFs".
+
+project:
+  name: "OCR-Based Information Extraction from Images and PDFs"
+  seed: 42
+
+paths:
+  models_dir: "models"
+  outputs_dir: "outputs"
+  classifier_path: "models/line_classifier.joblib"
+  sroie_dir: "data/sroie"
+  sample_dir: "data/samples"
+
+runtime:
+  tesseract_cmd: ""
+  tesseract_candidates:
+    - "C:/Program Files/Tesseract-OCR/tesseract.exe"
+    - "C:/Program Files (x86)/Tesseract-OCR/tesseract.exe"
+  poppler_path: ""
+
+preprocessing:
+  dpi: 150
+  grayscale: true
+  denoise: true
+  denoise_kernel: 3
+  binarize: true
+  binarize_method: "otsu"
+  adaptive_block_size: 31
+  adaptive_c: 10
+  deskew: true
+  max_deskew_degrees: 15
+  min_deskew_points: 80
+  hough_threshold: 60
+  canny_low: 50
+  canny_high: 150
+
+ocr:
+  languages: "eng+fra"
+  psm: 6
+  oem: 3
+  min_confidence: 40
+
+extraction:
+  mode: "hybrid"
+  date_day_first: true
+  ml_min_probability: 0.45
+  uppercase_ratio: 0.7
+  company_max_lines: 2
+  total_keywords:
+    - "GRAND TOTAL"
+    - "AMOUNT DUE"
+    - "NET A PAYER"
+    - "NET TTC"
+    - "TOTAL TTC"
+    - "TOTAL"
+    - "MONTANT"
+    - "AMOUNT"
+  total_keywords_weak:
+    - "SUBTOTAL"
+    - "SOUS-TOTAL"
+    - "SOUS TOTAL"
+    - "TAX"
+    - "TVA"
+  address_keywords:
+    - "RUE"
+    - "STREET"
+    - "AVENUE"
+    - "AVE"
+    - "BOULEVARD"
+    - "ROAD"
+    - "BD"
+    - "CHEMIN"
+    - "PLACE"
+    - "IMPASSE"
+  invoice_keywords:
+    - "FACTURE"
+    - "INVOICE"
+    - "INV"
+    - "N°"
+    - "NO"
+    - "NUMERO"
+
+classifier:
+  test_size: 0.3
+  max_features: 4000
+  ngram_min: 2
+  ngram_max: 4
+  c_regularization: 2.0
+  max_iter: 400
+  synthetic_documents: 240
+
+evaluation:
+  psm_values: [6, 4, 11]
+  sample_documents: 40
+
+logging:
+  level: "INFO"
+  format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"

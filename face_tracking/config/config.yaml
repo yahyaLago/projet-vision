@@ -1,0 +1,92 @@
+# Configuration unique du projet "Face Detection and Tracking in Video".
+# Aucun seuil, chemin ou hyperparamètre ne doit être dupliqué dans le code.
+
+project:
+  name: "Face Detection and Tracking in Video"
+  seed: 42
+
+paths:
+  models_dir: "models"
+  outputs_dir: "outputs"
+  cascade_filename: "haarcascade_frontalface_default.xml"
+  dnn_prototxt: "models/deploy.prototxt"
+  dnn_caffemodel: "models/res10_300x300_ssd_iter_140000.caffemodel"
+  dnn_prototxt_url: "https://raw.githubusercontent.com/opencv/opencv/master/samples/dnn/face_detector/deploy.prototxt"
+  dnn_caffemodel_url: "https://github.com/opencv/opencv_3rdparty/raw/dnn_samples_face_detector_20170830/res10_300x300_ssd_iter_140000.caffemodel"
+  annotated_dir: "data/annotated"
+  celeba_dir: "data/celeba"
+  sample_image: "data/samples/lena.jpg"
+  sample_image_url: "https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/lena.jpg"
+
+preprocessing:
+  enabled: true
+  grayscale: false
+  equalize_hist: false
+  clahe: false
+  clahe_clip_limit: 2.0
+  clahe_tile_grid: 8
+  hist_bins: 256
+
+detection:
+  confidence_threshold: 0.5
+  nms_threshold: 0.3
+  haar:
+    scale_factor: 1.1
+    min_neighbors: 5
+    min_size: 30
+  dnn:
+    input_size: 300
+    mean_b: 104.0
+    mean_g: 177.0
+    mean_r: 123.0
+    scale: 1.0
+    swap_rb: false
+
+tracking:
+  tracker: "kcf"
+  redetect_every: 15
+  max_misses: 8
+  iou_threshold: 0.3
+  min_box_size: 8
+
+inference:
+  source: "synthetic"
+  detector: "haar"
+  display: false
+  save: true
+  max_frames: 0
+  window_name: "Face Tracking"
+  box_color_bgr: [40, 180, 60]
+  text_color_bgr: [255, 255, 255]
+  trajectory_color_bgr: [40, 180, 255]
+  font_scale: 0.55
+  thickness: 2
+  trajectory_history: 80
+  output_video_fps: 20.0
+  fourcc: "mp4v"
+
+evaluation:
+  iou_success: 0.5
+  synthetic_frames: 50
+  synthetic_width: 320
+  synthetic_height: 240
+  synthetic_objects: 2
+  box_width: 72
+  box_height: 88
+  max_eval_images: 80
+  combinations:
+    - detector: haar
+      tracker: kcf
+    - detector: haar
+      tracker: csrt
+    - detector: dnn
+      tracker: kcf
+    - detector: dnn
+      tracker: csrt
+  ablation_detectors:
+    - haar
+    - dnn
+
+logging:
+  level: "INFO"
+  format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
