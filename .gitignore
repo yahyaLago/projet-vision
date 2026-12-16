@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.pyc
+
+# Poids et sorties générés
+face_tracking/models/*
+!face_tracking/models/.gitkeep
+face_tracking/outputs/**
+!face_tracking/outputs/.gitkeep
+ocr_extraction/models/*
+!ocr_extraction/models/.gitkeep
+ocr_extraction/outputs/**
+!ocr_extraction/outputs/.gitkeep
+
+# Jeux de données volumineux (à télécharger, non versionnés)
+data/
+*.caffemodel
+*.mp4
