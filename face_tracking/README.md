@@ -93,26 +93,27 @@ au détecteur. La colonne oracle donne la vérité terrain au tracker toutes les
 
 | Détecteur | Tracker | Précision | Rappel | F1 | IoU moyen | Succès suivi | Changements d'ID | Détection (ms) | FPS oracle |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Haar | KCF | 1.00 | 0.88 | 0.93 | 0.83 | 0.86 | 1 | 19 | 23.2 |
-| Haar | CSRT | 1.00 | 0.88 | 0.93 | 0.83 | 0.82 | 10 | 17 | 6.5 |
-| DNN | KCF | 1.00 | 0.88 | 0.93 | 0.74 | 0.75 | 1 | 117 | 23.2 |
-| DNN | CSRT | 1.00 | 0.88 | 0.93 | 0.74 | 0.84 | 10 | 77 | 6.5 |
+| Haar | KCF | 1.00 | 0.88 | 0.93 | 0.83 | 0.85 | 1 | 18 | 21.8 |
+| Haar | CSRT | 1.00 | 0.88 | 0.93 | 0.83 | 0.81 | 5 | 18 | 6.3 |
+| DNN | KCF | 1.00 | 0.88 | 0.93 | 0.74 | 0.73 | 1 | 103 | 21.8 |
+| DNN | CSRT | 1.00 | 0.88 | 0.93 | 0.74 | 0.83 | 6 | 73 | 6.3 |
 
 Ablation sur la même séquence assombrie à 40 %, détection à chaque frame :
 
 | Détecteur | Égalisation | F1 | Rappel | IoU moyen | Détection (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Haar | non | 0.96 | 0.93 | 0.82 | 18 |
-| Haar | oui | 0.94 | 0.88 | 0.78 | 23 |
-| DNN | non | 0.40 | 0.25 | 0.68 | 64 |
-| DNN | oui | 0.17 | 0.09 | 0.73 | 70 |
+| Haar | non | 0.96 | 0.93 | 0.82 | 15 |
+| Haar | oui | 0.94 | 0.88 | 0.78 | 21 |
+| DNN | non | 0.40 | 0.25 | 0.68 | 56 |
+| DNN | oui | 0.17 | 0.09 | 0.73 | 58 |
 
 ### Lecture
 
-KCF est environ trois à quatre fois plus rapide que CSRT (23 images/s contre 6,5
+KCF est environ trois fois et demie plus rapide que CSRT (21,8 images/s contre 6,3
 en mode oracle). Sur ce mouvement régulier, sans occlusion ni changement
 d'échelle, il est aussi plus stable : un seul changement d'identifiant, contre
-dix quand CSRT est réassocié aux détections. CSRT estime une carte de fiabilité
+cinq à six quand CSRT est réassocié aux détections (dix avant la suppression
+des pistes en double). CSRT estime une carte de fiabilité
 spatiale et se recalibre mieux quand le visage se déforme, tourne ou passe
 derrière un obstacle. Ce coût ne se justifie pas tant que la cible reste
 frontale et nette. L'avantage classique de CSRT apparaît sur des croisements
@@ -120,7 +121,7 @@ et des occultations, que cette séquence ne contient pas.
 
 Haar et le SSD obtiennent ici le même F1 (0,93) sur les frames de ré-détection,
 avec une précision de 1 : pas de fausse alarme. L'IoU de Haar est meilleur
-(0,83 contre 0,74) et son appel dure environ 20 ms, contre 80 à 120 ms pour le
+(0,83 contre 0,74) et son appel dure environ 18 ms, contre 70 à 105 ms pour le
 réseau. Le visage collé est frontal, bien cadré et plus grand que `min_size`.
 C'est le régime favorable de la cascade de Viola-Jones. Le SSD ResNet-10,
 entraîné sur des visages plus variés, reste pertinent dès que le visage est de
