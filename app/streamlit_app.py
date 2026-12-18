@@ -230,6 +230,12 @@ def face_tab() -> None:
     if people:
         st.markdown("**Résumé par personne**")
         st.dataframe(people, width="stretch")
+    # Diagnostic : pourquoi aucun visage n'a été détecté par moments.
+    for line in log.splitlines():
+        if "Aucun visage depuis" in line:
+            st.warning(line.split(" | ")[-1])
+        elif "Detections sans visage" in line:
+            st.info(line.split(" | ")[-1])
     timing = next((line for line in log.splitlines() if "Temps moyen par frame" in line), "")
     if timing:
         st.caption(timing.split("INFO | src.inference | ")[-1])
@@ -327,6 +333,11 @@ def ocr_tab() -> None:
     right.dataframe(rows, width="stretch", hide_index=True)
     if result.get("date_order"):
         right.caption(f"Ordre jour/mois : {result['date_order']}")
+    checks = result.get("checks") or {}
+    if checks.get("status") == "ok":
+        right.success(f"Ticket cohérent : {checks['message']}")
+    elif checks.get("status") == "ecart":
+        right.warning(f"À vérifier : {checks['message']}")
     if result.get("items"):
         st.markdown("**Articles**")
         st.dataframe(result["items"], width="stretch")

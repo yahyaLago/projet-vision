@@ -32,6 +32,7 @@ flowchart LR
 | `src/data_loader.py` | Vidéo, webcam, dossier d'images + CSV, CelebA `list_bbox_celeba.txt`, séquence synthétique |
 | `src/preprocessing.py` | Niveaux de gris, `equalizeHist`, CLAHE, figures avant/après |
 | `src/detection.py` | Classe abstraite `FaceDetector`, Haar, SSD, **YuNet**, téléchargement des poids |
+| `src/diagnostics.py` | Explique les séries d'images sans visage (sombre, surexposé, visage pas assez sûr…) |
 | `src/tracking.py` | `MultiFaceTracker` : KCF/CSRT, **Kalman**, **apparence**, **recalage**, **doublons**, **ré-identification**, **détection adaptative** |
 | `src/inference.py` | Boucle temps réel, **chronométrage par étape**, **comptage des personnes**, CSV, vidéo annotée, tracé |
 | `src/evaluation.py` | Précision, rappel, F1, IoU, succès du suivi, changements d'ID, ablation |
@@ -143,6 +144,40 @@ En fin d'exécution, le journal donne **le temps moyen de chaque étape**
 (prétraitement, détection, suivi, dessin, affichage, écriture vidéo) et la durée de
 la **première image**, qui inclut le chargement des modèles (démarrage à froid,
 ~0,4 à 1 s). C'est ce démarrage qui fait paraître lent un passage très court.
+
+### Pourquoi aucun visage n'est détecté ? (diagnostic)
+
+Lors d'un test réel à la webcam, aucun visage n'a été détecté pendant ~50 secondes,
+sans que le programme dise pourquoi. Désormais, après `inference.diagnose_after`
+détections vides consécutives (30 par défaut), le journal écrit **la cause probable
+et un conseil** (`src/diagnostics.py`) :
+
+| Indice mesuré sur l'image | Message |
+| --- | --- |
+| Luminosité moyenne < 50/255 | image trop sombre : éclairez le visage |
+| Luminosité moyenne > 210/255 | image surexposée : contre-jour ou lumière directe |
+| YuNet voit un candidat **sous le seuil** | visage vu mais pas assez sûr (profil, flou) ; seuil conseillé |
+| Écart-type des gris < 20 | image sans contraste : caméra masquée ou floue |
+| Rien de tout cela | aucun candidat : personne dans le champ, visage trop près, trop loin ou coupé |
+
+Exemple de message :
+
+```
+WARNING | Aucun visage depuis 30 detections (image 412) : un visage est vu dans 80% des
+images, mais pas assez sur (meilleur score 0.48 < seuil 0.60) : profil, flou ou
+contre-jour. Essayez detection.yunet.score_threshold: 0.43.
+```
+
+Pour le cas « pas assez sûr », YuNet tourne en interne avec un seuil plus bas
+(`detection.yunet.diagnostic_floor`, 0,3) : les candidats entre 0,3 et le vrai seuil
+ne sont **jamais** rendus comme visages, seul leur meilleur score est gardé. En fin
+d'exécution, le journal donne la part des détections sans visage et les causes
+rencontrées.
+
+Sur une vraie photo de visage assombrie, YuNet tient jusqu'à 8 % de la luminosité
+normale (score 0,70) ; en dessous, le diagnostic « image trop sombre » apparaît.
+Le conseil n'est **pas** d'activer l'égalisation d'histogramme : elle fait chuter
+YuNet (voir les résultats).
 
 ```bash
 pytest

@@ -90,7 +90,10 @@ flowchart LR
    - deux pistes qui suivent le même visage (cas typique après un croisement) :
      la piste en trop est retirée ;
    - un visage qui (ré)apparaît est comparé aux pistes perdues récemment : s'il leur
-     ressemble, il **reprend son ancien numéro** au lieu d'en recevoir un nouveau.
+     ressemble, il **reprend son ancien numéro** au lieu d'en recevoir un nouveau ;
+   - une piste dont le cadre a **glissé** à côté du visage (tracker qui dérive sur
+     webcam) récupère la détection proche et ressemblante, au lieu qu'un nouveau
+     numéro soit créé.
 5. **Suivi** : entre deux détections, chaque visage est suivi par un **tracker** OpenCV,
    **KCF** (rapide) ou **CSRT** (précis, ~4× plus lent). Un **filtre de Kalman**
    estime en plus la vitesse de chaque visage : si le tracker perd le visage (caché),
@@ -99,6 +102,9 @@ flowchart LR
    affichés ; avec `--save`, vidéo annotée, CSV des positions, **résumé par personne**
    (première/dernière apparition) et graphique des trajectoires. Le journal indique
    le **temps passé dans chaque étape**.
+7. **Diagnostic** : si aucun visage n'est trouvé pendant un moment, le journal dit
+   **pourquoi** (image trop sombre, surexposée, visage vu mais pas assez sûr, ou
+   personne dans le champ) et donne un conseil.
 
 ### Ce que l'on obtient
 
@@ -147,16 +153,21 @@ flowchart LR
 3. **OCR** : deux moteurs au choix (`--engine`) :
    - **Tesseract** (défaut) : rapide et léger ;
    - **EasyOCR** (optionnel) : réseau de neurones, alternative à essayer sur des photos de
-     téléphone. Sur les scans de tickets testés, il est **moins bon** (0,42 contre 0,60) et
+     téléphone. Sur les scans de tickets testés, il est **moins bon** (0,50 contre 0,60) et
      4 fois plus lent que Tesseract.
 4. **Extraction** : trois stratégies (`--mode`) :
    - **`rules`** : des règles reconnaissent les formes connues (mots-clés de total,
      dates, codes postaux, formes juridiques `SDN BHD`/`SARL`…) ;
    - **`ml`** : un classifieur (TF-IDF + régression logistique) devine le rôle de chaque ligne ;
    - **`hybrid`** (conseillé) : la règle d'abord, le classifieur en secours.
-5. **Champs complémentaires** : TVA, moyen de paiement, devise, liste des articles.
+5. **Champs complémentaires** : TVA, moyen de paiement, devise, liste des articles
+   (nom lu sur la ligne du dessus quand la caisse n'imprime qu'un code produit).
+   Avant l'extraction, les **erreurs de lecture typiques** sont réparées
+   (`Tota] 30. 00` → `Total 30.00`).
 6. **Dates ambiguës** : `04/05/2024` est lu jour/mois ou mois/jour **selon le ticket**
    (autre date non ambiguë, devise `$` ou `€`, mots `TVA`/`GST`…). La raison est écrite dans le JSON.
+7. **Contrôle de cohérence** : articles + remises (+ taxe) doivent redonner le total.
+   Si c'est le cas, le total est confirmé ; sinon le ticket est signalé « à vérifier ».
 
 Détails, format du JSON et résultats : [`ocr_extraction/README.md`](ocr_extraction/README.md).
 
@@ -371,6 +382,7 @@ projet-vision/
 │   │   ├── preprocessing.py     ← correction d'éclairage
 │   │   ├── detection.py         ← détecteurs Haar, DNN et YuNet
 │   │   ├── tracking.py          ← pistes, KCF/CSRT, Kalman, apparence, ré-identification
+│   │   ├── diagnostics.py       ← explique les images sans visage
 │   │   ├── inference.py         ← boucle principale, chronométrage, comptage, exports
 │   │   ├── evaluation.py        ← précision, rappel, F1, IoU, changements d'ID
 │   │   └── utils.py             ← rectangles, IoU, configuration, journalisation
@@ -383,12 +395,13 @@ projet-vision/
     ├── scripts/
     │   ├── download_sroie.py    ← télécharge des reçus réels
     │   ├── score_rules.py       ← mesure rapide des règles
-    │   └── compare_engines.py   ← Tesseract contre EasyOCR
+    │   ├── compare_engines.py   ← Tesseract contre EasyOCR
+    │   └── check_consistency.py ← mesure le contrôle articles + remises = total
     ├── src/
     │   ├── data_loader.py       ← jeu SROIE, corpus synthétique, images et PDF
     │   ├── preprocessing.py     ← PDF → image, binarisation, redressement
     │   ├── ocr.py               ← moteurs Tesseract et EasyOCR
-    │   ├── extraction_rules.py  ← règles, dates, TVA, paiement, devise, articles
+    │   ├── extraction_rules.py  ← règles, réparation OCR, dates, TVA, paiement, articles, cohérence
     │   ├── line_classifier.py   ← classifieur de lignes
     │   ├── extractor.py         ← modes rules / ml / hybrid
     │   ├── evaluation.py        ← exact match, F1, CER/WER, ablation
@@ -437,7 +450,10 @@ langues Tesseract téléchargées, les vidéos, les sorties générées et les j
 - Sur les photos réelles, **la binarisation faisait perdre un tiers des champs**
   (F1 0,57 → 0,39) : elle est désormais désactivée par défaut.
 - Chaîne complète photo → OCR → champs, sur 10 reçus : **Tesseract 0,60** (6 s par reçu)
-  contre EasyOCR 0,42 (26 s). L'écart avec 0,79 est le coût des erreurs de lecture.
+  contre EasyOCR 0,50 (25 s). La réparation des erreurs de lecture a fait passer le
+  total d'EasyOCR de 0,50 à 0,80. L'écart avec 0,79 est le coût des erreurs de lecture.
+- **Contrôle de cohérence** (articles + remises = total) : il confirme 54 % des tickets,
+  et sur ces tickets confirmés le total est juste à **94 %**.
 - L'ancien score de 1,00 venait d'un corpus synthétique et n'était pas représentatif.
 
 *Mesures du 18/12/2026, CPU. Pour les reproduire : `python main.py --evaluate` dans
@@ -458,8 +474,9 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
 **OCR**
 - Les règles sont réglées sur des tickets malaisiens (SROIE), français et anglais.
   Un autre pays demande d'ajouter ses mots-clés dans `config.yaml`.
-- TVA, moyen de paiement, devise et articles ne sont pas annotés dans SROIE : ils sont
-  extraits mais **pas évalués**.
+- TVA, moyen de paiement et devise ne sont pas annotés dans SROIE : ils sont extraits
+  mais **pas évalués**. Les articles ne le sont qu'indirectement, par le contrôle de
+  cohérence (54 % des tickets confirmés).
 - Sur une photo, une seule lettre mal lue par l'OCR suffit à rater une adresse.
 
 ---

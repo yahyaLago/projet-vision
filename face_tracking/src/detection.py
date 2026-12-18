@@ -302,11 +302,16 @@ class YuNetFaceDetector(FaceDetector):
         yunet_cfg = config["detection"]["yunet"]
         self._score = float(yunet_cfg["score_threshold"])
         self._nms = float(yunet_cfg["nms_threshold"])
+        # Le réseau tourne avec un seuil plus bas que celui demandé : les
+        # candidats entre les deux sont refusés, mais leur meilleur score est
+        # gardé pour le diagnostic (« un visage est vu, mais pas assez sûr »).
+        self._floor = min(self._score, float(yunet_cfg.get("diagnostic_floor", 0.3)))
+        self.best_rejected: float | None = None
         self._detector = cv2.FaceDetectorYN.create(
             str(model),
             "",
             (320, 320),
-            self._score,
+            self._floor,
             self._nms,
             int(yunet_cfg["top_k"]),
         )
@@ -332,8 +337,13 @@ class YuNetFaceDetector(FaceDetector):
             self._detector.setInputSize((width, height))
             self._input_size = (width, height)
         _status, faces = self._detector.detect(image)
+        self.best_rejected = None
         if faces is None:
             return []
+        rejected = [float(face[-1]) for face in faces if float(face[-1]) < self._score]
+        if rejected:
+            self.best_rejected = max(rejected)
+        faces = [face for face in faces if float(face[-1]) >= self._score]
         boxes = [
             BBox(
                 x=float(face[0]),

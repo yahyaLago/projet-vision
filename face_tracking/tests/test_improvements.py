@@ -181,6 +181,14 @@ def test_yunet_detects_the_sample_face() -> None:
     boxes = detector.detect(image)
     assert len(boxes) >= 1
     assert all(0.0 <= box.confidence <= 1.0 for box in boxes)
+    # Les candidats gardés pour le diagnostic ne sont jamais rendus comme visages.
+    threshold = config["detection"]["yunet"]["score_threshold"]
+    assert all(box.confidence >= threshold for box in boxes)
+    dark = (image * 0.12).astype(image.dtype)
+    dark_boxes = detector.detect(dark)
+    assert all(box.confidence >= threshold for box in dark_boxes)
+    if detector.best_rejected is not None:
+        assert detector.best_rejected < threshold
 
 
 

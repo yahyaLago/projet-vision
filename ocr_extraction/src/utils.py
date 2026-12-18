@@ -385,6 +385,7 @@ class DocumentResult:
         raw_text: Texte OCR brut.
         items: Articles achetés ``{"label", "quantity", "price"}``.
         date_order: Explication de l'ordre jour/mois retenu pour la date.
+        checks: Contrôle de cohérence articles + remises = total.
     """
 
     source: str
@@ -392,6 +393,7 @@ class DocumentResult:
     raw_text: str = ""
     items: list[dict[str, Any]] = field(default_factory=list)
     date_order: str = ""
+    checks: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """Sérialise le document. Le total est un flottant lorsqu'il est parsé.
@@ -424,5 +426,6 @@ class DocumentResult:
             "fields": payload,
             "items": self.items,
             "date_order": self.date_order,
+            "checks": self.checks,
             "raw_text": self.raw_text,
         }

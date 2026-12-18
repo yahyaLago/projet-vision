@@ -70,9 +70,9 @@ def test_extra_fields() -> None:
 def test_items_are_listed_with_quantity() -> None:
     items = extract_items(lines_from_text(FRENCH_RECEIPT))
     assert items == [
-        {"label": "CROISSANT", "quantity": 2, "price": 2.4},
-        {"label": "BAGUETTE", "quantity": 1, "price": 1.1},
-        {"label": "CAFE", "quantity": 1, "price": 1.8},
+        {"label": "CROISSANT", "code": None, "quantity": 2, "price": 2.4},
+        {"label": "BAGUETTE", "code": None, "quantity": 1, "price": 1.1},
+        {"label": "CAFE", "code": None, "quantity": 1, "price": 1.8},
     ]
 
 

@@ -300,6 +300,76 @@ LABEL_NOISE = re.compile(
 )
 
 
+# -- Réparation des erreurs typiques de l'OCR ----------------------------------
+#
+# Erreurs vues sur de vrais tickets, qui cassent une règle entière :
+#   "Tota] 30. 00"  -> "Total 30.00"   (l lu ], espace dans le nombre)
+#   "28. 30", "3x8. 00" -> "28.30", "3x8.00"
+#   "Ix7.00"        -> "1x7.00"        (1 lu I ou l devant une quantité)
+#   "1O5.00"        -> "105.00"        (0 lu O entre deux chiffres)
+# Les corrections sont volontairement étroites : elles ne touchent que des
+# formes qui ne peuvent pas être du texte normal.
+SPLIT_DECIMAL = re.compile(r"(?<=\d)\s?([.,])\s(?=\d{2}(?!\d))|(?<=\d)\s([.,])(?=\d{2}(?!\d))")
+LETTER_ZERO = re.compile(r"(?<=\d)[Oo](?=\d)")
+LETTER_ONE_QTY = re.compile(r"(?<![A-Za-z0-9])[Il|](?=[xX]\s?\d)")
+BROKEN_KEYWORDS = (
+    (re.compile(r"(?<![A-Za-z])(SUB\s?)?T[O0]TA[L1I\]|](?![A-Za-z])", re.IGNORECASE), "TOTAL"),
+    (re.compile(r"(?<![A-Za-z])A[MN][O0]UNT(?![A-Za-z])", re.IGNORECASE), "AMOUNT"),
+    (re.compile(r"(?<![A-Za-z])CA[S5]H(?![A-Za-z])", re.IGNORECASE), "CASH"),
+)
+
+
+def repair_ocr_text(text: str) -> str:
+    """Corrige les erreurs de lecture typiques d'une ligne OCR.
+
+    Exemples:
+        >>> repair_ocr_text("Tota] 30. 00")
+        'Total 30.00'
+        >>> repair_ocr_text("0025679 U Ix7.00 7.00")
+        '0025679 U 1x7.00 7.00'
+    """
+    repaired = SPLIT_DECIMAL.sub(lambda match: match.group(1) or match.group(2), text)
+    repaired = LETTER_ZERO.sub("0", repaired)
+    repaired = LETTER_ONE_QTY.sub("1", repaired)
+    for pattern, word in BROKEN_KEYWORDS:
+        repaired = pattern.sub(lambda match, word=word: _same_case(match, word), repaired)
+    return repaired
+
+
+def _same_case(match: re.Match[str], word: str) -> str:
+    """Mot corrigé dans la casse du mot lu (``Tota]`` -> ``Total``)."""
+    original = match.group(0)
+    prefix = match.group(1) if match.re.groups and match.group(1) else ""
+    fixed = (prefix.upper() if prefix else "") + word
+    if original[:1].isupper() and original[1:2].islower():
+        return fixed[:1] + fixed[1:].lower()
+    if original.islower():
+        return fixed.lower()
+    return fixed
+
+
+def repair_lines(lines: list[OcrLine]) -> list[OcrLine]:
+    """Applique :func:`repair_ocr_text` à chaque ligne (positions conservées)."""
+    repaired: list[OcrLine] = []
+    for line in lines:
+        text = repair_ocr_text(line.text)
+        if text == line.text:
+            repaired.append(line)
+            continue
+        repaired.append(
+            OcrLine(
+                text=text,
+                confidence=line.confidence,
+                x=line.x,
+                y=line.y,
+                w=line.w,
+                h=line.h,
+                words=line.words,
+            )
+        )
+    return repaired
+
+
 def infer_day_first(lines: list[OcrLine], default: bool = True) -> tuple[bool, str]:
     """Devine si les dates du document s'écrivent jour d'abord.
 
@@ -371,39 +441,82 @@ def extract_extra_fields(
     }
 
 
-def extract_items(lines: list[OcrLine]) -> list[dict[str, object]]:
-    """Liste des articles achetés : libellé, quantité, prix.
+# En-tête de colonnes d'un ticket ("CODE ITEM QTY PRICE") : pas un nom d'article.
+ITEM_HEADER = re.compile(
+    r"(?<![A-Z])(?:ITEM|ITEMS|QTY|PRICE|PRIX|DESCRIPTION|DESIGNATION|ARTICLE|CODE|"
+    r"AMOUNT|AMT|UNIT|AUTHORI[SZ]E|CASHIER|CAISSIER|MEMBER|TABLE)(?![A-Z])",
+    re.IGNORECASE,
+)
+# Libellé réduit à un code produit ("0020323 PKT") : le nom est ailleurs.
+PRODUCT_CODE = re.compile(r"^\s*(?P<code>\d{5,})\b")
 
-    Un article est une ligne située avant la première ligne de total, qui
-    porte un montant positif et aucun mot-clé de total, taxe ou paiement.
-    Le prix retenu est le **dernier** montant de la ligne (le total de la
-    ligne : sur ``3x8.00 24.00``, c'est 24,00). La quantité est lue dans
-    ``2 x``, ``x2`` ou ``3x8.00``.
+
+def extract_items(lines: list[OcrLine]) -> list[dict[str, object]]:
+    """Liste des articles achetés : libellé, code, quantité, prix.
+
+    Voir :func:`extract_items_and_discounts`, dont c'est un raccourci.
+    """
+    return extract_items_and_discounts(lines)[0]
+
+
+def extract_items_and_discounts(
+    lines: list[OcrLine],
+) -> tuple[list[dict[str, object]], list[float]]:
+    """Articles achetés et remises, lus avant la ligne de total.
+
+    Un article est une ligne qui porte un montant positif et aucun mot-clé
+    de total, taxe ou paiement. Le prix retenu est le **dernier** montant de
+    la ligne (le total de la ligne : sur ``3x8.00 24.00``, c'est 24,00). La
+    quantité est lue dans ``2 x``, ``x2`` ou ``3x8.00``.
+
+    **Nom sur deux lignes.** Beaucoup de caisses impriment le nom de
+    l'article sur une ligne sans prix, puis le code produit et le prix
+    dessous::
+
+        STAR 12X13 (1X180)
+        0020323 PKT 1x1.00 1.00
+
+    Quand le libellé commence par un code produit (5 chiffres ou plus) et
+    que la ligne précédente est un texte sans montant, ce texte devient le
+    libellé et le code est rangé dans ``code``.
+
+    **Remises.** Une ligne dont le dernier montant est négatif (``-3.80``)
+    n'est pas un article : son montant est rendu à part, pour le contrôle
+    de cohérence.
 
     Args:
         lines: Lignes du document, de haut en bas.
 
     Returns:
-        Une entrée ``{"label", "quantity", "price"}`` par article.
+        ``(articles, remises)`` : une entrée ``{"label", "code", "quantity",
+        "price"}`` par article, et la liste des remises (nombres négatifs).
     """
     items: list[dict[str, object]] = []
+    discounts: list[float] = []
+    previous_name: str | None = None
     for line in lines:
+        name_candidate = previous_name
+        previous_name = None
         folded = _strip_accents(line.text.upper())
         if _contains_keyword(folded, "TOTAL") and not _contains_keyword(
             folded, "SUBTOTAL"
         ):
             break
+        matches = list(AMOUNT.finditer(line.text))
+        if not matches:
+            previous_name = _item_name(line.text, folded)
+            continue
         if NOT_ITEM.search(folded):
             continue
         if normalize_date(line.text) or POSTAL.search(line.text):
             continue
-        matches = list(AMOUNT.finditer(line.text))
-        if not matches:
-            continue
         last = matches[-1]
-        if line.text[: last.start()].rstrip().endswith("-"):
-            continue  # montant négatif : une remise, pas un article
         price = normalize_amount(last.group(0))
+        if price is None:
+            continue
+        if line.text[: last.start()].rstrip().endswith("-"):
+            discounts.append(-float(price))  # montant négatif : une remise
+            continue
         quantity = 1
         qty_match = QUANTITY.search(line.text)
         if qty_match:
@@ -413,10 +526,138 @@ def extract_items(lines: list[OcrLine]) -> list[dict[str, object]]:
         # Codes de taxe d'une lettre en bout de ligne ("S", "SR", "Z") retirés.
         words = [word for word in label.split() if len(word) > 1 or word.isdigit()]
         label = " ".join(words).strip(" .-/")
-        if len([char for char in label if char.isalnum()]) < 2 or price is None or float(price) <= 0:
+        if len([char for char in label if char.isalnum()]) < 2 or float(price) <= 0:
             continue
-        items.append({"label": label, "quantity": quantity, "price": float(price)})
-    return items
+        code = None
+        code_match = PRODUCT_CODE.match(label)
+        if code_match:
+            code = code_match.group("code")
+            if name_candidate:
+                label = name_candidate
+        items.append(
+            {"label": label, "code": code, "quantity": quantity, "price": float(price)}
+        )
+    return items, discounts
+
+
+def _item_name(text: str, folded: str) -> str | None:
+    """Ligne sans prix qui peut être le nom de l'article suivant."""
+    if ITEM_HEADER.search(folded) or NOT_ITEM.search(folded):
+        return None
+    if normalize_date(text) or POSTAL.search(text) or TIME.search(text):
+        return None
+    cleaned = re.sub(r"\s+", " ", re.sub(r"[^\w\s.&'/()-]", " ", text)).strip()
+    if len([char for char in cleaned if char.isalpha()]) < 3:
+        return None
+    return cleaned
+
+
+def tax_rate(lines: list[OcrLine]) -> float | None:
+    """Taux de taxe imprimé sur une ligne de taxe (``GST @6%``, ``TVA 5,5%``).
+
+    Returns:
+        Le taux en fraction (``0.06``), ou ``None`` s'il n'est pas lu.
+    """
+    for line in lines:
+        folded = _strip_accents(line.text.upper())
+        match = PERCENT.search(line.text)
+        if not match:
+            continue
+        if not (VAT_KEYWORD.search(folded) or re.match(r"^\s*[A-Z]{1,2}\s?\(", folded)):
+            continue
+        value = float(match.group(0).rstrip("% ").replace(",", "."))
+        if 0 < value < 30:
+            return value / 100
+    return None
+
+
+def check_consistency(
+    items: list[dict[str, object]],
+    discounts: list[float],
+    total: str | float | None,
+    tolerance: float = 0.05,
+    vat: str | float | None = None,
+    rate: float | None = None,
+) -> dict[str, object]:
+    """Vérifie que articles et remises redonnent le total.
+
+    Le contrôle est gratuit et très parlant : si les articles et le total
+    imprimé donnent le même montant, ils se confirment mutuellement. Trois
+    façons de retomber sur le total sont essayées, car selon les pays les
+    prix des articles sont TTC ou hors taxe :
+
+    1. ``articles + remises`` (prix TTC, cas français) ;
+    2. ``articles + remises + TVA lue`` (prix hors taxe, taxe imprimée) ;
+    3. ``(articles + remises) × (1 + taux)`` (prix hors taxe, taux imprimé,
+       cas malaisien : ``GST 6%``).
+
+    Un écart ne dit pas *lequel* est faux, mais signale un ticket à vérifier.
+
+    Args:
+        items: Articles extraits.
+        discounts: Remises (montants négatifs).
+        total: Total extrait.
+        tolerance: Écart toléré (arrondi des centimes).
+        vat: Montant de taxe extrait, s'il existe.
+        rate: Taux de taxe lu (``0.06``), s'il existe.
+
+    Returns:
+        Un dictionnaire : ``status`` (``ok``, ``ecart`` ou ``incomplet``),
+        ``items_sum``, ``discounts``, ``expected_total``, ``total``,
+        ``difference``, ``rule`` (la formule qui a marché) et un ``message``.
+    """
+    items_sum = round(sum(float(item["price"]) for item in items), 2)
+    discount_sum = round(sum(discounts), 2)
+    base = round(items_sum + discount_sum, 2)
+    report: dict[str, object] = {
+        "status": "incomplet",
+        "items_sum": items_sum,
+        "discounts": discount_sum,
+        "expected_total": base,
+        "total": None,
+        "difference": None,
+        "rule": None,
+        "message": "",
+    }
+    total_value = _as_float(total)
+    if total_value is None or not items:
+        report["message"] = "controle impossible : total ou articles absents"
+        return report
+    candidates: list[tuple[str, float]] = [("articles + remises", base)]
+    vat_value = _as_float(vat)
+    if vat_value:
+        candidates.append(("articles + remises + taxe", round(base + vat_value, 2)))
+    if rate:
+        candidates.append(
+            (f"(articles + remises) x {1 + rate:.4g} (taxe {rate:.0%})", round(base * (1 + rate), 2))
+        )
+    report["total"] = total_value
+    rule, expected = min(candidates, key=lambda item: abs(total_value - item[1]))
+    difference = round(total_value - expected, 2)
+    report["expected_total"] = expected
+    report["difference"] = difference
+    if abs(difference) <= tolerance:
+        report["status"] = "ok"
+        report["rule"] = rule
+        report["message"] = f"{rule} = {expected:.2f} = total lu ({total_value:.2f})"
+    else:
+        report["status"] = "ecart"
+        report["message"] = (
+            f"articles + remises = {base:.2f}, mais total lu = {total_value:.2f} "
+            f"(ecart {total_value - base:+.2f}) : un article ou le total est mal lu"
+        )
+    return report
+
+
+def _as_float(value: str | float | None) -> float | None:
+    """Nombre, ou ``None`` si la valeur est vide ou illisible."""
+    if value in {None, ""}:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
 
 
 def _vat(lines: list[OcrLine]) -> tuple[str | None, str]:
