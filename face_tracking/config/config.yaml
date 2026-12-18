@@ -81,6 +81,12 @@ tracking:
     max_age: 90
     min_similarity: 0.6
     max_distance: 0.6   # fraction de la diagonale de l'image
+  # Recalage d'une piste dont le cadre a glissé (dérive du tracker sur webcam) :
+  # une détection libre dont le centre est à moins de max_distance × la taille
+  # de la boîte, et d'apparence ressemblante, garde l'ancien numéro.
+  rescue:
+    enabled: true
+    max_distance: 1.0
 
 inference:
   source: "synthetic"

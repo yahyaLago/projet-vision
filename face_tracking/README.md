@@ -32,7 +32,7 @@ flowchart LR
 | `src/data_loader.py` | Vidéo, webcam, dossier d'images + CSV, CelebA `list_bbox_celeba.txt`, séquence synthétique |
 | `src/preprocessing.py` | Niveaux de gris, `equalizeHist`, CLAHE, figures avant/après |
 | `src/detection.py` | Classe abstraite `FaceDetector`, Haar, SSD, **YuNet**, téléchargement des poids |
-| `src/tracking.py` | `MultiFaceTracker` : KCF/CSRT, **Kalman**, **apparence**, **doublons**, **ré-identification**, **détection adaptative** |
+| `src/tracking.py` | `MultiFaceTracker` : KCF/CSRT, **Kalman**, **apparence**, **recalage**, **doublons**, **ré-identification**, **détection adaptative** |
 | `src/inference.py` | Boucle temps réel, **chronométrage par étape**, **comptage des personnes**, CSV, vidéo annotée, tracé |
 | `src/evaluation.py` | Précision, rappel, F1, IoU, succès du suivi, changements d'ID, ablation |
 
@@ -51,6 +51,7 @@ numéro quand il réapparaît. Cinq mécanismes, tous réglables dans `config.ya
 | **Filtre de Kalman** | Estime la position *et la vitesse* de chaque visage. Si le tracker OpenCV décroche (visage caché), la boîte continue sur sa trajectoire au lieu de rester figée. Elle est alors dessinée **en pointillés**. | `kalman.enabled`, `process_noise`, `measurement_noise` |
 | **Apparence** | Chaque visage a une signature de couleurs (histogramme teinte × saturation, insensible à la luminosité). Le coût d'association mélange recouvrement (IoU) et ressemblance : quand deux pistes recouvrent la même détection, la bonne couleur départage. | `appearance.enabled`, `weight` (0 = IoU seule) |
 | **Suppression des doublons** | À chaque détection, une piste sans détection qui recouvre une piste confirmée suit le même visage qu'elle : elle est retirée. | `iou_threshold` |
+| **Recalage d'un cadre qui a glissé** | Sur une vraie webcam, KCF dérive parfois (mouvement rapide, visage qui se rapproche) : son cadre ne recouvre plus assez le visage, et la détection ouvrait une **nouvelle** piste, donc un nouveau numéro pour la même personne. Désormais, une piste non associée récupère une détection proche (moins d'une taille de cadre) et ressemblante. Défaut trouvé lors d'un test réel à la webcam (le numéro passait de 1 à 3). | `rescue.enabled`, `rescue.max_distance` |
 | **Ré-identification (ReID)** | Une piste perdue reste en mémoire `max_age` images. Un visage qui (ré)apparaît est comparé à cette mémoire : s'il ressemble assez (`min_similarity`) et n'est pas trop loin (`max_distance`), il **reprend son ancien numéro**. | `reid.enabled`, `max_age`, `min_similarity`, `max_distance` |
 | **Détection adaptative** | En plus des N images, la détection est relancée dès qu'un tracker décroche ou qu'aucun visage n'est suivi (au plus toutes les `min_redetect_gap` images). Cela rattrape un visage qui grossit (KCF a une taille fixe) et repère vite un nouveau venu. | `adaptive_redetect`, `min_redetect_gap` |
 
