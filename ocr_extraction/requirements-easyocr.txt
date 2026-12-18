@@ -1,0 +1,19 @@
+# Moteur OCR optionnel EasyOCR (--engine easyocr).
+#
+# ATTENTION : ne faites pas « pip install easyocr » tout court. EasyOCR
+# installe opencv-python-headless, qui écrase opencv-contrib-python et
+# supprime les trackers KCF/CSRT dont le suivi de visages a besoin.
+#
+# Installation sûre, en deux commandes :
+#     pip install --no-deps easyocr
+#     pip install -r ocr_extraction/requirements-easyocr.txt
+#
+# PyTorch (version CPU) pèse environ 200 à 300 Mo. Au premier lancement,
+# EasyOCR télécharge aussi ses modèles (~100 Mo) dans ~/.EasyOCR.
+torch
+torchvision
+scikit-image
+python-bidi
+Shapely
+pyclipper
+ninja

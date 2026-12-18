@@ -17,13 +17,20 @@ runtime:
     - "C:/Program Files/Tesseract-OCR/tesseract.exe"
     - "C:/Program Files (x86)/Tesseract-OCR/tesseract.exe"
   poppler_path: ""
+  # Emplacements essayés si Poppler n'est pas dans le PATH (motifs glob).
+  poppler_candidates:
+    - "%LOCALAPPDATA%/Microsoft/WinGet/Packages/oschwartz10612.Poppler*/**/Library/bin/pdftoppm.exe"
+    - "C:/Program Files/poppler*/Library/bin/pdftoppm.exe"
 
 preprocessing:
   dpi: 150
   grayscale: true
   denoise: true
   denoise_kernel: 3
-  binarize: true
+  # Désactivée par défaut : sur 12 photos réelles SROIE, la binarisation fait
+  # chuter le F1 des champs de 0,57 à 0,39 (elle efface les caractères pâles
+  # des tickets thermiques). Utile seulement sur un scan très contrasté.
+  binarize: false
   binarize_method: "otsu"
   adaptive_block_size: 31
   adaptive_c: 10
@@ -39,28 +46,95 @@ ocr:
   psm: 6
   oem: 3
   min_confidence: 40
+  # Moteur OCR : "tesseract" (défaut) ou "easyocr" (optionnel, réseau de
+  # neurones, plus robuste sur les tickets froissés : pip install easyocr).
+  engine: "tesseract"
+  easyocr_languages: ["en", "fr"]
+  # EasyOCR donne des scores plus bas que Tesseract : seuil propre (0-100).
+  easyocr_min_confidence: 10
+  # Langues manquantes téléchargées ici (pas besoin de droits administrateur).
+  tessdata_dir: "models/tessdata"
+  tessdata_url: "https://github.com/tesseract-ocr/tessdata_fast/raw/main/{lang}.traineddata"
 
 extraction:
   mode: "hybrid"
   date_day_first: true
+  # Déduit l'ordre jour/mois de chaque ticket (date non ambiguë, devise,
+  # mots TVA/GST…) avant de retomber sur date_day_first.
+  infer_date_order: true
   ml_min_probability: 0.45
+  # Mode hybride : champs où la règle l'emporte sur le classifieur en cas de
+  # désaccord (le classifieur reste un repli quand la règle ne trouve rien).
+  # Mesuré sur 60 reçus SROIE de test : règles plus exactes sur les 4 champs.
+  hybrid_rule_first: ["company", "date", "address", "total", "invoice_number"]
   uppercase_ratio: 0.7
   company_max_lines: 2
+  # Formes juridiques : une ligne qui en contient une est le nom de la société.
+  company_search_lines: 6
+  company_suffixes:
+    - "SDN BHD"
+    - "SDN. BHD."
+    - "BHD"
+    - "S/B"
+    - "ENTERPRISE"
+    - "TRADING"
+    - "RESTAURANT"
+    - "RESTAURANTS"
+    - "SARL"
+    - "SAS"
+    - "EURL"
+    - "LTD"
+    - "LIMITED"
+    - "INC"
+    - "LLC"
+    - "GMBH"
+  # Mots-clés du total, du plus fiable au moins fiable (le premier gagne).
   total_keywords:
     - "GRAND TOTAL"
+    - "NETT TOTAL"
+    - "NET TOTAL"
+    - "TOTAL ROUNDED"
+    - "ROUNDED TOTAL"
+    - "TOTAL AMT ROUNDED"
+    - "TOTAL AFTER ADJ"
+    - "TOTAL PAYABLE"
+    - "TOTAL AMT PAYABLE"
     - "AMOUNT DUE"
     - "NET A PAYER"
     - "NET TTC"
     - "TOTAL TTC"
+    - "TOTAL INCL"
+    - "TOTAL SALES"
+    - "TOTAL AMOUNT"
+    - "TOTAL AMT"
     - "TOTAL"
     - "MONTANT"
     - "AMOUNT"
+  # Sous-totaux : utilisés seulement si aucun vrai total n'est trouvé.
   total_keywords_weak:
     - "SUBTOTAL"
+    - "SUB TOTAL"
+    - "SUB-TOTAL"
     - "SOUS-TOTAL"
     - "SOUS TOTAL"
-    - "TAX"
-    - "TVA"
+  # Lignes qui contiennent "TOTAL" mais ne sont pas le total payé.
+  total_exclude:
+    - "QTY"
+    - "QUANTITY"
+    - "ITEMS"
+    - "EXCL"
+    - "EXCLUDED"
+    - "EXCLUSIVE"
+    - "EXCLUDING"
+    - "HT"
+    - "SAVING"
+    - "SAVINGS"
+    - "DISCOUNT"
+    - "REMISE"
+    - "CHANGE"
+    - "TOTAL GST"
+    - "TOTAL TAX"
+    - "TOTAL TVA"
   address_keywords:
     - "RUE"
     - "STREET"
@@ -72,6 +146,38 @@ extraction:
     - "CHEMIN"
     - "PLACE"
     - "IMPASSE"
+    # Malaisie (jeu SROIE)
+    - "JALAN"
+    - "JLN"
+    - "TAMAN"
+    - "LORONG"
+    - "PERSIARAN"
+    - "KAWASAN"
+    - "BANDAR"
+    - "KAMPUNG"
+    - "BATU"
+    - "LEBUH"
+    - "PUSAT"
+  # Régions ajoutées si elles suivent la ligne du code postal.
+  address_regions:
+    - "SELANGOR"
+    - "JOHOR"
+    - "KUALA LUMPUR"
+    - "WILAYAH PERSEKUTUAN"
+    - "PERAK"
+    - "PAHANG"
+    - "PENANG"
+    - "PULAU PINANG"
+    - "MELAKA"
+    - "NEGERI SEMBILAN"
+    - "KEDAH"
+    - "KELANTAN"
+    - "SABAH"
+    - "SARAWAK"
+    - "MALAYSIA"
+    - "FRANCE"
+  # Nombre maximal de lignes dans un bloc d'adresse.
+  address_max_lines: 4
   invoice_keywords:
     - "FACTURE"
     - "INVOICE"
@@ -92,6 +198,8 @@ classifier:
 evaluation:
   psm_values: [6, 4, 11]
   sample_documents: 40
+  # Reçus lus par Tesseract pour chaque variante de l'ablation (photos réelles).
+  ablation_documents: 12
 
 logging:
   level: "INFO"

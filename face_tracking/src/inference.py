@@ -1,8 +1,15 @@
 """Inférence : suivi temps réel, trajectoires, CSV, vidéo annotée.
 
 La boucle applique le prétraitement, déclenche le détecteur toutes les
-``N`` frames, met à jour ``MultiFaceTracker`` et dessine identifiants,
-boîtes et FPS. Les centres sont exportés en CSV et en graphique.
+``N`` frames (ou plus tôt en mode adaptatif), met à jour ``MultiFaceTracker``
+et dessine identifiants, boîtes, FPS et nombre de personnes. Les centres sont
+exportés en CSV et en graphique, et un résumé par personne (première et
+dernière apparition, durée) est écrit dans ``<stem>_people.csv``.
+
+Le temps passé dans chaque étape (prétraitement, détection, suivi, dessin,
+affichage, écriture vidéo) est mesuré et journalisé à la fin. La première
+frame est chronométrée à part : elle inclut le chargement des modèles et
+l'initialisation d'OpenCV, et explique qu'un passage très court paraisse lent.
 
 Example:
     >>> from src.inference import run_inference
@@ -17,6 +24,8 @@ from __future__ import annotations
 import csv
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,6 +59,14 @@ class InferenceResult:
         plot_path: Graphique matplotlib des centres.
         overlay_path: Dernière frame avec les trajectoires.
         tracks: Pistes encore actives à la fin, trajectoires comprises.
+        people_count: Personnes distinctes vues au moins ``count_min_frames``
+            frames.
+        revived: Ré-identifications réussies (visage qui retrouve son ID).
+        duplicates_removed: Pistes supprimées parce qu'elles suivaient le
+            même visage qu'une autre.
+        stage_ms: Temps moyen par frame de chaque étape, en millisecondes.
+        first_frame_ms: Durée de la toute première frame (démarrage à froid).
+        people_path: CSV de résumé par personne.
     """
 
     frames: int
@@ -61,6 +78,12 @@ class InferenceResult:
     plot_path: Path | None = None
     overlay_path: Path | None = None
     tracks: list[Track] = field(default_factory=list)
+    people_count: int = 0
+    revived: int = 0
+    duplicates_removed: int = 0
+    stage_ms: dict[str, float] = field(default_factory=dict)
+    first_frame_ms: float = 0.0
+    people_path: Path | None = None
 
 
 def run_inference(
@@ -118,23 +141,40 @@ def run_inference(
     processed = 0
     last_canvas: np.ndarray | None = None
     window = str(config["inference"]["window_name"])
+    min_frames = int(config["inference"].get("count_min_frames", 1))
+    timer = _StageTimer()
+    first_frame_ms = 0.0
+    detections_run = 0
 
     with open_source(source_name, config, max_frames=limit) as frame_source:
         for item in frame_source:
+            frame_started = time.perf_counter()
             if item.image is None or item.image.size == 0:
                 raise ValueError(f"Frame vide a l'indice {item.index}.")
-            prepared = (
-                preprocessor.apply(item.image)
-                if config["preprocessing"]["enabled"]
-                else item.image
-            )
-            detections = (
-                detector.detect(prepared) if tracker.should_detect(item.index) else None
-            )
-            active = tracker.step(prepared, item.index, detections)
-            canvas = _draw(
-                item.image, active, config, _elapsed_fps(started, processed + 1)
-            )
+            with timer("pretraitement"):
+                prepared = (
+                    preprocessor.apply(item.image)
+                    if config["preprocessing"]["enabled"]
+                    else item.image
+                )
+            detections = None
+            if tracker.should_detect(item.index):
+                with timer("detection"):
+                    detections = detector.detect(prepared)
+                detections_run += 1
+            with timer("suivi"):
+                active = tracker.step(prepared, item.index, detections)
+            with timer("dessin"):
+                people = count_people(
+                    list(tracker.archived) + list(tracker.tracks), min_frames
+                )
+                canvas = _draw(
+                    item.image,
+                    active,
+                    config,
+                    _elapsed_fps(started, processed + 1),
+                    people=people,
+                )
             last_canvas = canvas
             if do_save and writer is None and video_path is not None:
                 writer = _open_writer(
@@ -145,13 +185,17 @@ def run_inference(
                     config,
                 )
             if writer is not None:
-                writer.write(canvas)
+                with timer("ecriture_video"):
+                    writer.write(canvas)
             if do_display:
-                status = _show(window, canvas)
+                with timer("affichage"):
+                    status = _show(window, canvas)
                 if status == "quit":
                     break
                 if status == "hidden":
                     do_display = False
+            if processed == 0:
+                first_frame_ms = (time.perf_counter() - frame_started) * 1000.0
             processed += 1
 
     if writer is not None:
@@ -160,33 +204,109 @@ def run_inference(
         cv2.destroyWindow(window)
 
     elapsed = max(time.perf_counter() - started, 1e-6)
-    exported = list(tracker.archived) + list(tracker.tracks)
+    exported = sorted(
+        list(tracker.archived) + list(tracker.tracks), key=lambda t: t.track_id
+    )
     result = InferenceResult(
         frames=processed,
         mean_fps=processed / elapsed,
-        tracks_seen=tracker._next_id - 1,
+        tracks_seen=tracker.ids_created,
         lost_tracks=len(tracker.removed_ids),
         tracks=exported,
+        people_count=count_people(exported, min_frames),
+        revived=tracker.revived,
+        duplicates_removed=tracker.duplicates_removed,
+        stage_ms=timer.mean_ms(processed),
+        first_frame_ms=first_frame_ms,
     )
+    _log_timings(result, detections_run)
     if do_save and processed > 0:
         result.video_path = video_path
         result.csv_path = _write_csv(output_dir / f"{stem}_trajectories.csv", exported)
         result.plot_path = _plot_trajectories(
             output_dir / f"{stem}_trajectories.png", exported
         )
+        result.people_path = _write_people(
+            output_dir / f"{stem}_people.csv", exported, min_frames
+        )
         if last_canvas is not None:
             overlay = _draw_full_trajectories(last_canvas, exported, config)
             result.overlay_path = output_dir / f"{stem}_overlay.png"
             cv2.imwrite(str(result.overlay_path), overlay)
-        LOGGER.info(
-            "Inference %s/%s : %.2f FPS, %s pistes, %s perdues.",
-            det_name,
-            trk_name,
-            result.mean_fps,
-            result.tracks_seen,
-            result.lost_tracks,
-        )
+    LOGGER.info(
+        "Inference %s/%s : %.2f FPS, %s personne(s), %s ID crees, "
+        "%s re-identification(s), %s doublon(s) retire(s).",
+        det_name,
+        trk_name,
+        result.mean_fps,
+        result.people_count,
+        result.tracks_seen,
+        result.revived,
+        result.duplicates_removed,
+    )
     return result
+
+
+class _StageTimer:
+    """Cumule le temps passé dans chaque étape de la boucle."""
+
+    def __init__(self) -> None:
+        self.totals: dict[str, float] = {}
+
+    @contextmanager
+    def __call__(self, name: str) -> Iterator[None]:
+        """Chronomètre le bloc ``with`` et l'ajoute au total de ``name``."""
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.totals[name] = self.totals.get(name, 0.0) + (
+                time.perf_counter() - started
+            )
+
+    def mean_ms(self, frames: int) -> dict[str, float]:
+        """Temps moyen par frame de chaque étape, en millisecondes."""
+        if frames <= 0:
+            return {}
+        return {name: total * 1000.0 / frames for name, total in self.totals.items()}
+
+
+def _log_timings(result: InferenceResult, detections_run: int) -> None:
+    """Journalise la répartition du temps de calcul."""
+    if not result.stage_ms:
+        return
+    details = ", ".join(
+        f"{name} {value:.1f} ms" for name, value in sorted(result.stage_ms.items())
+    )
+    LOGGER.info(
+        "Temps moyen par frame : %s. Premiere frame : %.0f ms (demarrage a froid). "
+        "Detections lancees : %s/%s frames.",
+        details,
+        result.first_frame_ms,
+        detections_run,
+        result.frames,
+    )
+
+
+def count_people(tracks: list[Track], min_frames: int = 1) -> int:
+    """Compte les personnes distinctes.
+
+    Une piste = un identifiant = une personne, à condition d'avoir été vue
+    assez longtemps : une fausse détection isolée ne compte pas.
+
+    Args:
+        tracks: Pistes actives et archivées (sans doublon d'objet).
+        min_frames: Nombre minimal de frames observées.
+
+    Returns:
+        Nombre d'identifiants distincts vus au moins ``min_frames`` frames.
+    """
+    seen = {
+        track.track_id
+        for track in tracks
+        if len(track.trajectory) >= max(1, min_frames)
+    }
+    return len(seen)
 
 
 def _elapsed_fps(started: float, frames: int) -> float:
@@ -195,9 +315,17 @@ def _elapsed_fps(started: float, frames: int) -> float:
 
 
 def _draw(
-    frame: np.ndarray, tracks: list[Track], config: dict, fps: float
+    frame: np.ndarray,
+    tracks: list[Track],
+    config: dict,
+    fps: float,
+    people: int | None = None,
 ) -> np.ndarray:
-    """Dessine boîtes, identifiants et FPS sur une copie BGR."""
+    """Dessine boîtes, identifiants, FPS et nombre de personnes sur une copie BGR.
+
+    Une piste dont le tracker a décroché (position estimée par Kalman) est
+    dessinée en pointillés pour la distinguer d'une piste suivie.
+    """
     canvas = frame.copy()
     if canvas.ndim == 2:
         canvas = cv2.cvtColor(canvas, cv2.COLOR_GRAY2BGR)
@@ -210,9 +338,18 @@ def _draw(
     history = int(view["trajectory_history"])
     for track in tracks:
         x_pos, y_pos, width, height = track.bbox.as_int_tuple()
-        cv2.rectangle(
-            canvas, (x_pos, y_pos), (x_pos + width, y_pos + height), color, thickness
-        )
+        if track.alive:
+            cv2.rectangle(
+                canvas,
+                (x_pos, y_pos),
+                (x_pos + width, y_pos + height),
+                color,
+                thickness,
+            )
+        else:
+            _dashed_rectangle(
+                canvas, (x_pos, y_pos), (x_pos + width, y_pos + height), color
+            )
         cv2.putText(
             canvas,
             f"ID {track.track_id}",
@@ -228,9 +365,12 @@ def _draw(
             p1 = (int(round(start[1])), int(round(start[2])))
             p2 = (int(round(end[1])), int(round(end[2])))
             cv2.line(canvas, p1, p2, trail, max(1, thickness - 1))
+    header = f"FPS {fps:.1f}"
+    if people is not None:
+        header += f"  |  Personnes {people}"
     cv2.putText(
         canvas,
-        f"FPS {fps:.1f}",
+        header,
         (8, 22),
         cv2.FONT_HERSHEY_SIMPLEX,
         scale,
@@ -239,6 +379,26 @@ def _draw(
         cv2.LINE_AA,
     )
     return canvas
+
+
+def _dashed_rectangle(
+    canvas: np.ndarray,
+    top_left: tuple[int, int],
+    bottom_right: tuple[int, int],
+    color: tuple[int, ...],
+    dash: int = 6,
+) -> None:
+    """Dessine un rectangle en pointillés (piste estimée, non observée)."""
+    x1, y1 = top_left
+    x2, y2 = bottom_right
+    for start in range(x1, x2, dash * 2):
+        end = min(start + dash, x2)
+        cv2.line(canvas, (start, y1), (end, y1), color, 1)
+        cv2.line(canvas, (start, y2), (end, y2), color, 1)
+    for start in range(y1, y2, dash * 2):
+        end = min(start + dash, y2)
+        cv2.line(canvas, (x1, start), (x1, end), color, 1)
+        cv2.line(canvas, (x2, start), (x2, end), color, 1)
 
 
 def _draw_full_trajectories(
@@ -316,6 +476,39 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
                     ]
                 )
     LOGGER.info("Trajectoires CSV : %s", path)
+    return path
+
+
+def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
+    """Écrit une ligne par personne : apparition, disparition, durée.
+
+    Colonnes : ``track_id, first_frame, last_frame, frames_seen, counted``.
+    ``counted`` vaut 1 si la piste entre dans le comptage des personnes.
+
+    Raises:
+        OSError: Si le fichier n'est pas inscriptible.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            ["track_id", "first_frame", "last_frame", "frames_seen", "counted"]
+        )
+        for track in sorted(tracks, key=lambda item: item.track_id):
+            if not track.trajectory:
+                continue
+            frames = [point[0] for point in track.trajectory]
+            seen = len(track.trajectory)
+            writer.writerow(
+                [
+                    track.track_id,
+                    min(frames),
+                    max(frames),
+                    seen,
+                    int(seen >= max(1, min_frames)),
+                ]
+            )
+    LOGGER.info("Resume par personne : %s", path)
     return path
 
 

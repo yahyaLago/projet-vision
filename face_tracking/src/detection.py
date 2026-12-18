@@ -1,6 +1,6 @@
-"""Détecteurs de visages : cascade de Haar et SSD ResNet-10.
+"""Détecteurs de visages : cascade de Haar, SSD ResNet-10 et YuNet.
 
-Les deux détecteurs implémentent ``FaceDetector.detect``. Le seuil de
+Les trois détecteurs implémentent ``FaceDetector.detect``. Le seuil de
 confiance et la suppression des non-maxima viennent de la configuration.
 Les poids Caffe sont téléchargés s'ils sont absents.
 
@@ -277,6 +277,96 @@ class DNNFaceDetector(FaceDetector):
         return non_max_suppression(boxes, self._nms)
 
 
+class YuNetFaceDetector(FaceDetector):
+    """Détecteur YuNet (``cv2.FaceDetectorYN``, OpenCV Zoo).
+
+    Petit réseau ONNX récent (2023), plus rapide et plus précis que le SSD
+    Caffe, et plus tolérant aux visages de profil ou petits. Il renvoie aussi
+    cinq points du visage (yeux, nez, coins de la bouche), non utilisés ici.
+    La taille d'entrée du réseau suit celle de la frame.
+    """
+
+    def __init__(self, config: dict) -> None:
+        """Charge le modèle ONNX, téléchargé au besoin.
+
+        Args:
+            config: Configuration complète.
+
+        Raises:
+            RuntimeError: Si OpenCV ne fournit pas ``FaceDetectorYN`` (< 4.5.4).
+            FileNotFoundError: Si le modèle reste introuvable.
+        """
+        if not hasattr(cv2, "FaceDetectorYN"):
+            raise RuntimeError("YuNet demande OpenCV 4.5.4 ou plus recent.")
+        model = ensure_yunet_model(config)
+        yunet_cfg = config["detection"]["yunet"]
+        self._score = float(yunet_cfg["score_threshold"])
+        self._nms = float(yunet_cfg["nms_threshold"])
+        self._detector = cv2.FaceDetectorYN.create(
+            str(model),
+            "",
+            (320, 320),
+            self._score,
+            self._nms,
+            int(yunet_cfg["top_k"]),
+        )
+        self._input_size: tuple[int, int] = (320, 320)
+        LOGGER.info("Detecteur YuNet charge : %s", model)
+
+    def detect(self, frame: np.ndarray) -> list[BBox]:
+        """Détecte les visages avec YuNet.
+
+        Args:
+            frame: Image BGR ou gris.
+
+        Returns:
+            Boîtes en coordonnées de la frame.
+
+        Raises:
+            ValueError: Si la frame est vide.
+        """
+        _validate_frame(frame)
+        image = _as_bgr(frame)
+        height, width = image.shape[:2]
+        if self._input_size != (width, height):
+            self._detector.setInputSize((width, height))
+            self._input_size = (width, height)
+        _status, faces = self._detector.detect(image)
+        if faces is None:
+            return []
+        boxes = [
+            BBox(
+                x=float(face[0]),
+                y=float(face[1]),
+                w=float(face[2]),
+                h=float(face[3]),
+                confidence=float(face[-1]),
+            ).clamp(width, height)
+            for face in faces
+        ]
+        return [box for box in boxes if box.w > 0 and box.h > 0]
+
+
+def ensure_yunet_model(config: dict) -> Path:
+    """Télécharge le modèle YuNet s'il est absent.
+
+    Args:
+        config: Configuration complète (``paths.yunet_model`` et ``_url``).
+
+    Returns:
+        Chemin local du fichier ONNX.
+
+    Raises:
+        FileNotFoundError: Si le téléchargement échoue.
+    """
+    destination = resolve_path(config["paths"]["yunet_model"])
+    try:
+        download_file(str(config["paths"]["yunet_model_url"]), destination)
+    except OSError as exc:
+        raise FileNotFoundError(f"Modele YuNet introuvable : {destination}") from exc
+    return destination
+
+
 def ensure_dnn_models(config: dict) -> tuple[Path, Path]:
     """Télécharge le prototxt et le caffemodel s'ils sont absents.
 
@@ -309,7 +399,7 @@ def create_detector(name: str, config: dict) -> FaceDetector:
     """Fabrique un détecteur à partir de son nom.
 
     Args:
-        name: ``haar`` ou ``dnn``.
+        name: ``haar``, ``dnn`` ou ``yunet``.
         config: Configuration complète.
 
     Returns:
@@ -323,4 +413,6 @@ def create_detector(name: str, config: dict) -> FaceDetector:
         return HaarFaceDetector(config)
     if key == "dnn":
         return DNNFaceDetector(config)
-    raise ValueError(f"Detecteur inconnu : {name}. Choisir haar ou dnn.")
+    if key == "yunet":
+        return YuNetFaceDetector(config)
+    raise ValueError(f"Detecteur inconnu : {name}. Choisir haar, dnn ou yunet.")

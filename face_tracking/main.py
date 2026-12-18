@@ -2,7 +2,9 @@
 
 Examples:
     python main.py --source synthetic --detector haar --tracker kcf --save
+    python main.py --source 0 --detector yunet --tracker kcf
     python main.py --source 0 --detector dnn --tracker csrt --redetect-every 10
+    python main.py --source video.mp4 --no-display --save
     python main.py --evaluate
     python main.py --download-models
 """
@@ -17,7 +19,7 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from src.detection import ensure_dnn_models
+from src.detection import ensure_dnn_models, ensure_yunet_model
 from src.evaluation import run_evaluation
 from src.inference import run_inference
 from src.utils import load_config, setup_logging
@@ -41,7 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--source", default=None, help="synthetic, indice webcam, video ou dossier."
     )
-    parser.add_argument("--detector", choices=["haar", "dnn"], default=None)
+    parser.add_argument(
+        "--detector",
+        choices=["haar", "dnn", "yunet"],
+        default=None,
+        help="haar (rapide), dnn (SSD) ou yunet (recent, le plus robuste).",
+    )
     parser.add_argument("--tracker", choices=["kcf", "csrt"], default=None)
     parser.add_argument(
         "--redetect-every", type=int, default=None, dest="redetect_every"
@@ -49,12 +56,25 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--save", action="store_true", help="Exporte video, CSV et figures."
     )
-    parser.add_argument(
-        "--no-display", action="store_true", help="N'ouvre pas de fenetre."
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument(
+        "--display",
+        dest="display",
+        action="store_true",
+        default=None,
+        help="Ouvre la fenetre video (touche q pour quitter).",
+    )
+    display.add_argument(
+        "--no-display",
+        dest="display",
+        action="store_false",
+        help="N'ouvre pas de fenetre (serveur, traitement par lot).",
     )
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument(
-        "--download-models", action="store_true", help="Telecharge les poids SSD."
+        "--download-models",
+        action="store_true",
+        help="Telecharge les poids SSD et YuNet.",
     )
     parser.add_argument(
         "--evaluate", action="store_true", help="Lance le banc d'essai comparatif."
@@ -80,7 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(config)
     if args.download_models:
         prototxt, weights = ensure_dnn_models(config)
-        LOGGER.info("Poids prets : %s | %s", prototxt, weights)
+        yunet = ensure_yunet_model(config)
+        LOGGER.info("Poids prets : %s | %s | %s", prototxt, weights, yunet)
         return 0
     if args.evaluate:
         outputs = run_evaluation(config)
@@ -88,7 +109,6 @@ def main(argv: list[str] | None = None) -> int:
             LOGGER.info("Sortie %s : %s", name, path)
         return 0
     save = True if args.save else None
-    display = False if args.no_display else None
     result = run_inference(
         config,
         source=args.source,
@@ -96,14 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         tracker_name=args.tracker,
         redetect_every=args.redetect_every,
         save=save,
-        display=display,
+        display=args.display,
         max_frames=args.max_frames,
     )
     LOGGER.info(
-        "Termine : %s frames, %.2f FPS, %s pistes.",
+        "Termine : %s frames, %.2f FPS, %s personne(s) distincte(s).",
         result.frames,
         result.mean_fps,
-        result.tracks_seen,
+        result.people_count,
     )
     return 0
 

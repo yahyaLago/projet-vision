@@ -13,6 +13,9 @@ paths:
   dnn_caffemodel: "models/res10_300x300_ssd_iter_140000.caffemodel"
   dnn_prototxt_url: "https://raw.githubusercontent.com/opencv/opencv/master/samples/dnn/face_detector/deploy.prototxt"
   dnn_caffemodel_url: "https://github.com/opencv/opencv_3rdparty/raw/dnn_samples_face_detector_20170830/res10_300x300_ssd_iter_140000.caffemodel"
+  # Détecteur YuNet (OpenCV Zoo, ~230 Ko), téléchargé au premier usage.
+  yunet_model: "models/face_detection_yunet_2023mar.onnx"
+  yunet_model_url: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
   annotated_dir: "data/annotated"
   celeba_dir: "data/celeba"
   sample_image: "data/samples/lena.jpg"
@@ -41,6 +44,11 @@ detection:
     mean_r: 123.0
     scale: 1.0
     swap_rb: false
+  yunet:
+    # YuNet a son propre seuil : ses scores sont plus bas que ceux du SSD.
+    score_threshold: 0.6
+    nms_threshold: 0.3
+    top_k: 50
 
 tracking:
   tracker: "kcf"
@@ -48,11 +56,36 @@ tracking:
   max_misses: 8
   iou_threshold: 0.3
   min_box_size: 8
+  # Détection adaptative : en plus des N frames, on redétecte dès qu'un
+  # tracker décroche (visage caché, changement de taille) ou qu'aucun visage
+  # n'est suivi, avec au moins `min_redetect_gap` frames d'écart.
+  adaptive_redetect: true
+  min_redetect_gap: 3
+  # Filtre de Kalman (vitesse constante) : prolonge la trajectoire d'un
+  # visage quand le tracker OpenCV le perd.
+  kalman:
+    enabled: true
+    process_noise: 0.03
+    measurement_noise: 1.0
+  # Apparence : histogramme teinte-saturation du visage, mélangé à l'IoU
+  # dans le coût d'association. weight = 0 revient à l'IoU seule.
+  appearance:
+    enabled: true
+    weight: 0.3
+    h_bins: 16
+    s_bins: 16
+  # Ré-identification : une piste perdue reste en mémoire `max_age` frames.
+  # Un visage qui réapparaît et lui ressemble reprend son ancien ID.
+  reid:
+    enabled: true
+    max_age: 90
+    min_similarity: 0.6
+    max_distance: 0.6   # fraction de la diagonale de l'image
 
 inference:
   source: "synthetic"
   detector: "haar"
-  display: false
+  display: true
   save: true
   max_frames: 0
   window_name: "Face Tracking"
@@ -64,6 +97,9 @@ inference:
   trajectory_history: 80
   output_video_fps: 20.0
   fourcc: "mp4v"
+  # Comptage : une piste n'est comptée comme une personne que si elle a été
+  # vue sur au moins ce nombre de frames (évite de compter les fausses alertes).
+  count_min_frames: 5
 
 evaluation:
   iou_success: 0.5
@@ -83,9 +119,14 @@ evaluation:
       tracker: kcf
     - detector: dnn
       tracker: csrt
+    - detector: yunet
+      tracker: kcf
+    - detector: yunet
+      tracker: csrt
   ablation_detectors:
     - haar
     - dnn
+    - yunet
 
 logging:
   level: "INFO"
