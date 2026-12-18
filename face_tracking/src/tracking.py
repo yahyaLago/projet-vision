@@ -337,6 +337,10 @@ class MultiFaceTracker:
         self.reid_min_similarity = float(reid_cfg.get("min_similarity", 1.0))
         self.reid_max_distance = float(reid_cfg.get("max_distance", 0.0))
 
+        rescue_cfg = section.get("rescue", {}) or {}
+        self.rescue_enabled = bool(rescue_cfg.get("enabled", False))
+        self.rescue_distance = float(rescue_cfg.get("max_distance", 1.0))
+
         self.tracks: list[Track] = []
         self.archived: list[Track] = []
         self.removed_ids: list[int] = []
@@ -420,6 +424,10 @@ class MultiFaceTracker:
             similarity=similarity,
             appearance_weight=self.appearance_weight if self.use_appearance else 0.0,
         )
+        rescued = self._rescue(frame, detections, free_tracks, free_dets)
+        matches = list(matches) + rescued
+        free_tracks = [index for index in free_tracks if index not in {t for t, _ in rescued}]
+        free_dets = [index for index in free_dets if index not in {d for _, d in rescued}]
         matched_track_indexes = {track_index for track_index, _det in matches}
         for track_index, det_index in matches:
             self._reinit(self.tracks[track_index], detections[det_index], frame)
@@ -489,6 +497,63 @@ class MultiFaceTracker:
         if updated.w < self.min_box or updated.h < self.min_box:
             return None
         return updated
+
+    def _rescue(
+        self,
+        frame: np.ndarray,
+        detections: list[BBox],
+        free_tracks: list[int],
+        free_dets: list[int],
+    ) -> list[tuple[int, int]]:
+        """Rend une détection à une piste dont le cadre a glissé.
+
+        Sur une vraie webcam, le tracker KCF dérive parfois (mouvement
+        rapide, changement de taille) : sa boîte ne recouvre plus assez le
+        visage pour passer le seuil d'IoU, et la détection ouvrirait une
+        nouvelle piste, donc un nouveau numéro pour la même personne. Une
+        piste libre récupère donc une détection libre si les centres sont
+        proches (moins de ``rescue_distance`` fois la taille de la boîte) et
+        si l'apparence est ressemblante.
+
+        Returns:
+            Couples ``(indice de piste, indice de détection)`` récupérés.
+        """
+        if not (self.rescue_enabled and free_tracks and free_dets):
+            return []
+        signatures = {
+            index: self._signature(frame, detections[index]) for index in free_dets
+        }
+        candidates: list[tuple[float, int, int]] = []
+        for track_index in free_tracks:
+            track = self.tracks[track_index]
+            reference = self._signatures.get(track.track_id)
+            size = max(track.bbox.w, track.bbox.h, 1.0)
+            for det_index in free_dets:
+                detection = detections[det_index]
+                distance = math.hypot(
+                    detection.center[0] - track.bbox.center[0],
+                    detection.center[1] - track.bbox.center[1],
+                )
+                if distance > self.rescue_distance * size:
+                    continue
+                score = appearance_similarity(reference, signatures[det_index])
+                if self.use_appearance and score < self.reid_min_similarity:
+                    continue
+                candidates.append((score - distance / size, track_index, det_index))
+        rescued: list[tuple[int, int]] = []
+        used_tracks: set[int] = set()
+        used_dets: set[int] = set()
+        for _score, track_index, det_index in sorted(candidates, reverse=True):
+            if track_index in used_tracks or det_index in used_dets:
+                continue
+            used_tracks.add(track_index)
+            used_dets.add(det_index)
+            rescued.append((track_index, det_index))
+            LOGGER.info(
+                "Piste %s recalee sur sa detection (le cadre avait glisse).",
+                self.tracks[track_index].track_id,
+            )
+        return rescued
 
     def _similarity_matrix(
         self, frame: np.ndarray, detections: list[BBox]

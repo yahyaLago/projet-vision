@@ -181,3 +181,51 @@ def test_yunet_detects_the_sample_face() -> None:
     boxes = detector.detect(image)
     assert len(boxes) >= 1
     assert all(0.0 <= box.confidence <= 1.0 for box in boxes)
+
+
+
+# -- recalage d'un cadre qui a glissé ---------------------------------------
+
+
+def _drift(tracker: MultiFaceTracker, frame: np.ndarray) -> None:
+    """Fait glisser le tracker de la piste 1 à côté du visage (IoU ≈ 0,1)."""
+    drifted = BBox(70, 62, 48, 48)
+    tracker._init_handler(1, drifted, frame)
+    tracker.tracks[0].bbox = drifted
+
+
+def test_drifted_track_keeps_its_id_instead_of_a_new_one() -> None:
+    tracker = MultiFaceTracker(_reid_config(), tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    face = BBox(40, 40, 48, 48)
+    tracker.step(red, 0, [face])
+    _drift(tracker, red)
+    tracker.step(red, 1, [face])
+    assert [track.track_id for track in tracker.tracks] == [1]
+    assert tracker.ids_created == 1
+    assert tracker.tracks[0].bbox == face
+
+
+def test_without_rescue_a_drifted_track_gets_a_new_id() -> None:
+    config = _reid_config()
+    config["tracking"]["rescue"]["enabled"] = False
+    # Comme sur la webcam : la piste qui a glissé n'est pas encore déclarée
+    # perdue, donc la ré-identification ne peut pas intervenir.
+    config["tracking"]["max_misses"] = 8
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    face = BBox(40, 40, 48, 48)
+    tracker.step(red, 0, [face])
+    _drift(tracker, red)
+    tracker.step(red, 1, [face])
+    assert tracker.ids_created == 2
+
+
+def test_rescue_refuses_a_different_looking_face() -> None:
+    tracker = MultiFaceTracker(_reid_config(), tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    tracker.step(red, 0, [BBox(40, 40, 48, 48)])
+    _drift(tracker, red)
+    blue = _patch_frame((220, 0, 0))
+    tracker.step(blue, 1, [BBox(40, 40, 48, 48)])
+    assert tracker.ids_created == 2
