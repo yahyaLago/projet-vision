@@ -25,12 +25,15 @@ from src.data_loader import (
     split_documents,
 )
 from src.extraction_rules import (
+    check_consistency,
     date_order,
     extract_extra_fields,
     extract_fields,
-    extract_items,
+    extract_items_and_discounts,
     normalize_date,
     normalize_text,
+    repair_lines,
+    tax_rate,
     total_from_line,
 )
 from src.line_classifier import LineClassifier, LineExample, LinePrediction
@@ -104,6 +107,8 @@ class InformationExtractor:
         selected = (mode or self.mode).lower()
         if selected not in {"rules", "ml", "hybrid"}:
             raise ValueError(f"Mode inconnu : {selected}")
+        if self.config["extraction"].get("repair_ocr", True):
+            lines = repair_lines(lines)
         rules = extract_fields(lines, self.config, method="rules")
         if selected == "rules":
             fields = rules
@@ -118,12 +123,27 @@ class InformationExtractor:
             fields = learned if selected == "ml" else _hybrid(rules, learned, rule_first)
         fields.update(extract_extra_fields(lines, method=selected))
         _day_first, reason = date_order(lines, self.config)
+        items, discounts = extract_items_and_discounts(lines)
+        total = fields.get("total")
+        checks = check_consistency(
+            items,
+            discounts,
+            total.value if total else None,
+            tolerance=float(self.config["extraction"].get("consistency_tolerance", 0.05)),
+            vat=fields["vat"].value if "vat" in fields else None,
+            rate=tax_rate(lines),
+        )
+        if total is not None and checks["status"] == "ok":
+            # Deux sources indépendantes (le total imprimé et la somme des
+            # articles) donnent le même montant : le total est quasi certain.
+            total.confidence = max(total.confidence, 0.98)
         return DocumentResult(
             source=source,
             fields=fields,
             raw_text=raw_text or _join(lines),
-            items=extract_items(lines),
+            items=items,
             date_order=reason,
+            checks=checks,
         )
 
     def extract_image(
@@ -224,7 +244,7 @@ class InformationExtractor:
             header = ["source"]
             for name in ALL_FIELDS:
                 header.extend([name, f"{name}_confidence"])
-            header.append("items")
+            header.extend(["items", "consistency"])
             writer.writerow(header)
             for index, result in enumerate(results):
                 payload_path = output / f"document_{index:04d}.json"
@@ -239,6 +259,7 @@ class InformationExtractor:
                     row.append("" if value is None else str(value))
                     row.append(f"{0.0 if field is None else field.confidence:.4f}")
                 row.append(str(len(result.items)))
+                row.append(str(result.checks.get("status", "")))
                 writer.writerow(row)
         LOGGER.info("Resultats ecrits dans %s", output)
         return summary

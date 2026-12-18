@@ -62,6 +62,11 @@ extraction:
   # Déduit l'ordre jour/mois de chaque ticket (date non ambiguë, devise,
   # mots TVA/GST…) avant de retomber sur date_day_first.
   infer_date_order: true
+  # Corrige les erreurs de lecture typiques avant l'extraction
+  # ("Tota] 30. 00" -> "Total 30.00", "Ix7.00" -> "1x7.00").
+  repair_ocr: true
+  # Écart toléré entre total lu et somme articles + remises (arrondi).
+  consistency_tolerance: 0.05
   ml_min_probability: 0.45
   # Mode hybride : champs où la règle l'emporte sur le classifieur en cas de
   # désaccord (le classifieur reste un repli quand la règle ne trouve rien).

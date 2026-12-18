@@ -38,6 +38,7 @@ import numpy as np
 
 from src.data_loader import open_source
 from src.detection import create_detector
+from src.diagnostics import MissDiagnosis
 from src.preprocessing import Preprocessor
 from src.tracking import MultiFaceTracker
 from src.utils import Track, ensure_dir
@@ -67,6 +68,8 @@ class InferenceResult:
         stage_ms: Temps moyen par frame de chaque étape, en millisecondes.
         first_frame_ms: Durée de la toute première frame (démarrage à froid).
         people_path: CSV de résumé par personne.
+        no_face_summary: Bilan des détections sans visage, s'il y en a.
+        diagnostics: Diagnostics écrits pendant les séries sans visage.
     """
 
     frames: int
@@ -84,6 +87,8 @@ class InferenceResult:
     stage_ms: dict[str, float] = field(default_factory=dict)
     first_frame_ms: float = 0.0
     people_path: Path | None = None
+    no_face_summary: str | None = None
+    diagnostics: list[str] = field(default_factory=list)
 
 
 def run_inference(
@@ -145,6 +150,7 @@ def run_inference(
     timer = _StageTimer()
     first_frame_ms = 0.0
     detections_run = 0
+    diagnosis = MissDiagnosis(config, threshold=_detector_threshold(det_name, config))
 
     with open_source(source_name, config, max_frames=limit) as frame_source:
         for item in frame_source:
@@ -162,6 +168,12 @@ def run_inference(
                 with timer("detection"):
                     detections = detector.detect(prepared)
                 detections_run += 1
+                diagnosis.observe(
+                    prepared,
+                    detections,
+                    item.index,
+                    best_rejected=getattr(detector, "best_rejected", None),
+                )
             with timer("suivi"):
                 active = tracker.step(prepared, item.index, detections)
             with timer("dessin"):
@@ -220,6 +232,10 @@ def run_inference(
         first_frame_ms=first_frame_ms,
     )
     _log_timings(result, detections_run)
+    result.no_face_summary = diagnosis.summary()
+    result.diagnostics = list(diagnosis.reports)
+    if result.no_face_summary:
+        LOGGER.info(result.no_face_summary)
     if do_save and processed > 0:
         result.video_path = video_path
         result.csv_path = _write_csv(output_dir / f"{stem}_trajectories.csv", exported)
@@ -245,6 +261,16 @@ def run_inference(
         result.duplicates_removed,
     )
     return result
+
+
+def _detector_threshold(name: str, config: dict) -> float | None:
+    """Seuil de score du détecteur, cité dans les conseils de diagnostic."""
+    detection = config.get("detection", {})
+    if name == "dnn":
+        value = detection.get("confidence_threshold")
+    else:
+        value = (detection.get(name) or {}).get("score_threshold")
+    return float(value) if value is not None else None
 
 
 class _StageTimer:

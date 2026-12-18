@@ -49,6 +49,9 @@ detection:
     score_threshold: 0.6
     nms_threshold: 0.3
     top_k: 50
+    # Le réseau garde les candidats jusqu'à ce score pour le diagnostic
+    # (ils ne sont pas retenus comme visages).
+    diagnostic_floor: 0.3
 
 tracking:
   tracker: "kcf"
@@ -106,6 +109,13 @@ inference:
   # Comptage : une piste n'est comptée comme une personne que si elle a été
   # vue sur au moins ce nombre de frames (évite de compter les fausses alertes).
   count_min_frames: 5
+  # Diagnostic des images sans visage : après diagnose_after détections vides
+  # consécutives, le journal explique la cause probable (sombre, surexposé,
+  # visage vu mais pas assez sûr, aucun candidat). 0 pour désactiver.
+  diagnose_after: 30
+  diagnose_dark: 50       # luminosité moyenne (0-255) en dessous : trop sombre
+  diagnose_bright: 210    # au-dessus : surexposé / contre-jour
+  diagnose_flat: 20       # écart-type des gris en dessous : sans contraste
 
 evaluation:
   iou_success: 0.5

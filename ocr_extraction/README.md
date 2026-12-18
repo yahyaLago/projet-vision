@@ -40,6 +40,7 @@ flowchart LR
 | `scripts/download_sroie.py` | Télécharge un échantillon de reçus réels SROIE |
 | `scripts/score_rules.py` | Mesure les règles en quelques secondes (sans OCR) |
 | `scripts/compare_engines.py` | Compare Tesseract et EasyOCR sur de vraies photos |
+| `scripts/check_consistency.py` | Mesure le contrôle de cohérence sur les reçus SROIE |
 
 Aucun seuil n'est écrit dans le code : tout est dans `config/config.yaml`, commenté.
 
@@ -155,19 +156,24 @@ Exemple réel : sortie de `python main.py --input data/sroie/train/img/150.jpg`
     "company":        {"value": "SWC ENTERPRISE SDN BHD", "confidence": 0.999, "evidence": "SWC ENTERPRISE SDN BHD", "method": "hybrid"},
     "date":           {"value": "2018-03-28", "confidence": 0.9654, "evidence": "002 28/03/2018 10:36:13", "method": "hybrid"},
     "address":        {"value": "5-7, JALAN HAHAGONI 7/1 SEKSYEN 4, BANDAR UTAMA, 44300 BATANG KALI, SELANGOR", "confidence": 0.957, "evidence": "5-7, JALAN HAHAGONI 7/1", "method": "hybrid"},
-    "total":          {"value": 30.0, "confidence": 0.9064, "evidence": "Total 30.00", "method": "hybrid"},
+    "total":          {"value": 30.0, "confidence": 0.98, "evidence": "Total 30.00", "method": "hybrid"},
     "invoice_number": {"value": "00518087100028", "confidence": 0.85, "evidence": "Tax Invoice No : 00518087100028", "method": "hybrid"},
     "vat":            {"value": null, "confidence": 0.0, "evidence": "", "method": "hybrid"},
     "payment_method": {"value": "cash", "confidence": 0.7, "evidence": "Cash 50.00", "method": "hybrid"},
-    "currency":       {"value": "MYR", "confidence": 0.7, "evidence": "651 Sunnary Anount (RM) Tax (RH)", "method": "hybrid"}
+    "currency":       {"value": "MYR", "confidence": 0.7, "evidence": "651 Sunnary Amount (RM) Tax (RH)", "method": "hybrid"}
   },
   "items": [
-    {"label": "0025679", "quantity": 3, "price": 24.0},
-    {"label": "0025679", "quantity": 1, "price": 7.0},
-    {"label": "0020323 PKT", "quantity": 1, "price": 1.0},
-    {"label": "0020324 PKT", "quantity": 1, "price": 1.8}
+    {"label": "0025679",               "code": "0025679", "quantity": 3, "price": 24.0},
+    {"label": "0025679",               "code": "0025679", "quantity": 1, "price": 7.0},
+    {"label": "STAR 12X13 (1X180)",    "code": "0020323", "quantity": 1, "price": 1.0},
+    {"label": "STAR 15K16 AA (1K120)", "code": "0020324", "quantity": 1, "price": 1.8}
   ],
   "date_order": "date non ambigue dans le document (28/03/2018)",
+  "checks": {
+    "status": "ok", "items_sum": 33.8, "discounts": -3.8, "expected_total": 30.0,
+    "total": 30.0, "difference": 0.0, "rule": "articles + remises",
+    "message": "articles + remises = 30.00 = total lu (30.00)"
+  },
   "raw_text": "SWC ENTERPRISE SDN BHD\n(1125830-V)\n5-7, JALAN HAHAGONI 7/1\n..."
 }
 ```
@@ -177,21 +183,31 @@ Ce qu'il faut remarquer :
 - les cinq champs principaux sont justes ;
 - `vat` est vide : la TVA est sur la ligne `S(6%) 28.30 1.70`, dans un tableau
   récapitulatif sans mot-clé `GST`/`TAX` sur la même ligne. C'est une limite connue ;
-- la devise vient d'une ligne mal lue par l'OCR (`Sunnary Anount (RM)`) : `RM` suffit ;
-- les libellés d'articles sont des **codes produit** : sur ce ticket, le nom
-  (`STAR 12X13`) est sur la ligne au-dessus, sans prix. La quantité (`3x8.00` ⇒ 3) et
-  le prix de ligne (24,00) sont corrects ; la remise `-3.80` et la ligne `Spec. Disc
-  0.00` sont écartées.
+- la devise vient d'une ligne mal lue par l'OCR (`Sunnary Anount (RM)`, réparé en
+  `Amount`) : `RM` suffit ;
+- les articles 3 et 4 ont leur **nom lu sur la ligne du dessus** (`STAR 12X13 (1X180)`),
+  et leur code produit rangé dans `code`. Les deux premiers n'ont que leur code :
+  la ligne au-dessus est l'en-tête de colonnes `OPEN CODE-SR ITEM`, pas un nom.
+  `STAR 15K16` au lieu de `15X16` est une erreur de lecture de Tesseract ;
+- la quantité (`3x8.00` ⇒ 3) et le prix de ligne (24,00) sont corrects ; la remise
+  `-3.80` est mise de côté pour le contrôle ;
+- **contrôle de cohérence** : 24 + 7 + 1 + 1,80 − 3,80 = 30,00 = total imprimé. Les
+  deux sources se confirment, la confiance du total passe de 0,91 à **0,98**.
 
 - `confidence` : score entre 0 et 1 ; `evidence` : la ligne du ticket d'où vient la valeur.
 - `date` est au format `AAAA-MM-JJ`, `total` et `vat` sont des nombres.
 - `payment_method` vaut `card`, `cash`, `cheque` ou `mobile`.
 - `currency` : code ISO (`EUR`, `USD`, `GBP`, `MYR`).
-- `items` : articles achetés, entre l'en-tête et la ligne de total.
+- `items` : articles achetés, entre l'en-tête et la ligne de total ; `code` est le code
+  produit quand le ticket en imprime un (sinon `null`).
 - `date_order` explique **pourquoi** la date a été lue jour/mois ou mois/jour.
+- `checks` : contrôle articles + remises = total. `status` vaut `ok` (confirmé),
+  `ecart` (à vérifier : un article ou le total est mal lu) ou `incomplet` (pas de
+  total ou pas d'articles).
 
 `summary.csv` reprend une ligne par document (valeur et confiance de chaque champ,
-nombre d'articles).
+nombre d'articles, résultat du contrôle de cohérence). Pour vérifier un lot de
+tickets à la main, triez sur la colonne `consistency` : les `ecart` d'abord.
 
 ```bash
 pytest
@@ -210,7 +226,53 @@ ruff check src main.py tests scripts
 | **TVA** | Montant d'une ligne `TVA`, `GST`, `VAT`, `TAX`, le taux (`20 %`) étant ignoré. |
 | **Paiement** | Mots-clés `VISA`, `CB`, `CARTE`, `CASH`, `ESPECES`, `CHEQUE`, `E-WALLET`… |
 | **Devise** | Symboles et codes : `€`/`EUR`, `$`/`USD`, `£`/`GBP`, `RM`/`MYR`. |
-| **Articles** | Lignes avec un prix positif avant la ligne de total, hors taxe/paiement/rendu/remise. Le prix est le **dernier** montant de la ligne (total de ligne) ; la quantité est lue dans `2 x`, `x2` ou `3x8.00`. |
+| **Articles** | Lignes avec un prix positif avant la ligne de total, hors taxe/paiement/rendu/remise. Le prix est le **dernier** montant de la ligne (total de ligne) ; la quantité est lue dans `2 x`, `x2` ou `3x8.00`. Si le libellé n'est qu'un code produit, le nom est pris sur la ligne du dessus (voir ci-dessous). |
+
+### Réparation des erreurs de lecture
+
+Avant l'extraction, chaque ligne passe par `repair_ocr_text`
+(`extraction.repair_ocr`). Les corrections sont **étroites** : elles ne visent que
+des formes impossibles dans un texte normal, vues sur de vrais tickets.
+
+| Lu par l'OCR | Corrigé en | Pourquoi |
+| --- | --- | --- |
+| `Tota] 30. 00` | `Total 30.00` | `l` lu `]`, espace dans le nombre : le total était perdu |
+| `28. 30`, `3x8. 00` | `28.30`, `3x8.00` | espace avant les centimes |
+| `Ix7.00` | `1x7.00` | `1` lu `I` devant une quantité |
+| `1O5.00` | `105.00` | `0` lu `O` entre deux chiffres |
+| `TOTA1`, `T0TAL`, `Ca5h`, `Anount` | `TOTAL`, `CASH`, `Amount` | mots-clés abîmés |
+
+Des tests vérifient aussi que du texte normal (`12 RUE DE LA PAIX`, `Total: 1,234.56`,
+`TOTALE`) n'est **pas** modifié.
+
+### Nom des articles sur deux lignes
+
+Beaucoup de caisses impriment le nom sur une ligne sans prix, puis le code et le
+prix dessous :
+
+```
+STAR 12X13 (1X180)              <- nom, sans prix
+0020323 PKT 1x1.00 1.00 S       <- code produit, quantité, prix
+```
+
+Quand le libellé commence par un code produit (5 chiffres ou plus) et que la ligne
+précédente est un texte sans montant, ce texte devient le libellé. Les en-têtes de
+colonnes (`ITEM`, `QTY`, `PRICE`, `CODE`…) ne sont jamais pris pour un nom.
+
+### Contrôle de cohérence
+
+Un contrôle gratuit et très parlant : les articles et les remises doivent redonner le
+total imprimé. Trois formules sont essayées, car selon les pays les prix des
+articles sont TTC ou hors taxe :
+
+1. `articles + remises` (prix TTC, cas français) ;
+2. `articles + remises + taxe lue` ;
+3. `(articles + remises) × (1 + taux)` quand un taux est imprimé (`GST 6%`).
+
+Un écart de 5 centimes est toléré (`extraction.consistency_tolerance`, arrondis).
+Si le contrôle passe, le total et les articles se confirment : la confiance du total
+monte à 0,98. Sinon, le ticket est signalé (`ecart`), sans rien changer : un écart ne
+dit pas *lequel* des deux est faux.
 
 ### Ordre jour/mois des dates
 
@@ -271,15 +333,20 @@ Ici tout est réel : la photo passe par l'OCR, puis par l'extraction hybride. 10
 
 | Moteur | Société | Date | Adresse | Total | Moyenne | Temps / reçu |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Tesseract** | **0.50** | 0.60 | **0.30** | **1.00** | **0.60** | **6 s** |
-| EasyOCR | 0.40 | 0.60 | 0.20 | 0.50 | 0.42 | 26 s |
+| **Tesseract** | **0.50** | 0.60 | **0.30** | **1.00** | **0.60** | **4 s** |
+| EasyOCR, sans réparation | 0.40 | 0.60 | 0.20 | 0.50 | 0.42 | 26 s |
+| EasyOCR, avec réparation | 0.40 | 0.60 | 0.20 | **0.80** | 0.50 | 25 s |
 
 À lire ainsi :
 
 - **Tesseract gagne nettement** sur ces scans : plus juste et 4 fois plus rapide.
   Exemple sur le reçu 150 : EasyOCR lit `Tota] 30. 00` (un `l` pris pour `]`, un
-  espace dans le nombre) ; le mot-clé et le montant sont perdus, et le total
-  extrait devient 3,80. Tesseract lit `Total 30.00`.
+  espace dans le nombre) ; le mot-clé et le montant étaient perdus, et le total
+  extrait devenait 3,80. Tesseract lit `Total 30.00`.
+- **La [réparation des erreurs de lecture](#réparation-des-erreurs-de-lecture) fait
+  passer le total d'EasyOCR de 0,50 à 0,80** (3 tickets sur 10 récupérés). Elle ne
+  change rien pour Tesseract, qui lisait déjà tous les totaux, et ne dégrade aucun
+  autre champ.
 - L'écart avec le tableau précédent (0,79 sur le texte officiel, 0,60 ici) est le
   **coût de l'OCR** : une seule lettre mal lue dans une adresse suffit à rater
   l'exact match.
@@ -289,6 +356,31 @@ Ici tout est réel : la photo passe par l'OCR, puis par l'extraction hybride. 10
   occupé ; ils sont surtout utiles pour comparer les deux moteurs entre eux.
 - EasyOCR n'a **pas été mesuré sur des photos de téléphone** (pas de vérité terrain
   disponible) : son intérêt sur ce type d'image reste à vérifier.
+
+### Contrôle de cohérence sur 200 reçus réels
+
+SROIE n'annote pas les articles : ce contrôle est la meilleure mesure indirecte de leur
+extraction. `python scripts/check_consistency.py` (texte officiel, mode `rules`) :
+
+| Résultat du contrôle | Reçus | Total juste dans ce groupe |
+| --- | --- | --- |
+| `ok` : articles et total se confirment | 107 (54 %) | **94 %** |
+| `ecart` : à vérifier | 36 (18 %) | 81 % |
+| `incomplet` : pas d'articles lus | 57 (28 %) | 68 % |
+
+- **Quand le contrôle passe, le total est juste 94 fois sur 100.** C'est ce qui justifie
+  de monter sa confiance à 0,98. Les 6 % restants sont des tickets où articles et
+  total sont faux de la même façon (par exemple, un sous-total pris pour le total
+  *et* une ligne d'article manquante).
+- Un ticket sur deux est entièrement confirmé, sans aucune annotation : c'est aussi un
+  bon indicateur que la liste des articles est complète sur ces tickets.
+- Les `ecart` viennent surtout des taxes : sur beaucoup de reçus malaisiens, les prix
+  sont hors taxe et le total inclut 6 % de GST. Dans le texte officiel SROIE, le taux
+  est coupé en cellules séparées (`%` et `6` sur deux lignes) et ne peut pas être lu.
+  Sur la sortie de Tesseract, qui garde la ligne entière, la formule « × (1 + taux) »
+  s'applique.
+- Le contrôle ne corrige rien, il **signale** : pour vérifier un lot à la main,
+  commencez par les `ecart` de `summary.csv`.
 
 ### Prétraitement : ablation sur 12 photos réelles
 
