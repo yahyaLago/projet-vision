@@ -184,6 +184,19 @@ def _confusion(
     return labels, matrix
 
 
+def page_image(document: SampleDocument) -> np.ndarray:
+    """Image à lire : la vraie photo du reçu si elle existe, sinon un rendu.
+
+    Les reçus SROIE ont une photo réelle (``img/``) : c'est elle qu'il faut
+    lire pour mesurer l'effet du redressement ou de la binarisation. Un reçu
+    synthétique n'a pas de photo ; il est alors dessiné proprement, et les
+    variantes de prétraitement n'ont presque rien à corriger.
+    """
+    if document.image is not None and document.image.size > 0:
+        return document.image
+    return render_receipt(document)
+
+
 def _ablation(
     config: dict,
     documents: list[SampleDocument],
@@ -204,14 +217,14 @@ def _ablation(
         LOGGER.warning("Ablation OCR ignoree : Tesseract n'est pas installe.")
         return [{"note": "tesseract_absent"}]
     rendered = []
-    for document in documents[:4]:
+    for document in documents[: int(config["evaluation"].get("ablation_documents", 12))]:
         rendered.append(
             SampleDocument(
                 source=document.source,
                 lines=document.lines,
                 line_labels=document.line_labels,
                 truth=document.truth,
-                image=render_receipt(document),
+                image=page_image(document),
                 score_invoice=document.score_invoice,
             )
         )
@@ -271,7 +284,7 @@ def _ablation(
 def _ocr_quality(
     config: dict, documents: list[SampleDocument]
 ) -> list[dict[str, str | float]]:
-    """CER et WER entre le texte source et Tesseract, sur quelques reçus rendus."""
+    """CER et WER entre le texte de référence et Tesseract, sur les vraies photos."""
     if locate_tesseract(config) is None:
         return [{"note": "tesseract_absent"}]
     try:
@@ -286,9 +299,7 @@ def _ocr_quality(
     for document in documents:
         reference = "\n".join(line.text for line in document.lines)
         try:
-            hypothesis, _lines = ocr.extract(
-                preprocessor.apply(render_receipt(document))
-            )
+            hypothesis, _lines = ocr.extract(preprocessor.apply(page_image(document)))
         except (RuntimeError, ValueError) as exc:
             LOGGER.warning("OCR qualite ignore %s : %s", document.source, exc)
             continue

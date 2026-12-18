@@ -9,9 +9,13 @@ Example:
 
 from __future__ import annotations
 
+import glob
 import logging
+import os
 import shutil
+import subprocess
 import sys
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -150,6 +154,14 @@ def locate_poppler(config: dict[str, Any]) -> str | None:
         return configured
     if shutil.which("pdftoppm") or shutil.which("pdfinfo"):
         return ""
+    # Emplacements d'installation connus (winget, archive décompressée…),
+    # utiles quand le PATH de la session n'a pas encore été rafraîchi.
+    for pattern in config["runtime"].get("poppler_candidates", []) or []:
+        expanded = os.path.expandvars(os.path.expanduser(str(pattern)))
+        for match in sorted(glob.glob(expanded, recursive=True)):
+            folder = Path(match).parent if Path(match).is_file() else Path(match)
+            if (folder / "pdftoppm.exe").is_file() or (folder / "pdftoppm").is_file():
+                return str(folder)
     return None
 
 
@@ -187,7 +199,98 @@ def ensure_tesseract(config: dict[str, Any]) -> str:
         pytesseract.pytesseract.tesseract_cmd = executable
     except ImportError as exc:
         raise RuntimeError("Le paquet Python pytesseract n'est pas installe.") from exc
+    ensure_languages(config, executable)
     return executable
+
+
+def installed_languages(executable: str) -> set[str]:
+    """Langues que Tesseract sait lire avec son dossier ``tessdata`` actuel.
+
+    Args:
+        executable: Chemin de ``tesseract``.
+
+    Returns:
+        Codes de langue (``eng``, ``fra``…). Ensemble vide en cas d'échec.
+    """
+    try:
+        completed = subprocess.run(
+            [executable, "--list-langs"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    lines = (completed.stdout + completed.stderr).splitlines()
+    return {line.strip() for line in lines[1:] if line.strip() and " " not in line}
+
+
+def ensure_languages(config: dict[str, Any], executable: str) -> Path | None:
+    """Garantit que les langues demandées sont disponibles pour Tesseract.
+
+    L'installateur Windows n'installe souvent que l'anglais, et son dossier
+    ``Program Files`` n'est pas modifiable sans droits administrateur. Les
+    langues manquantes sont donc téléchargées dans un dossier ``tessdata``
+    du projet (``ocr.tessdata_dir``), avec une copie des langues déjà
+    installées, puis ``TESSDATA_PREFIX`` pointe vers ce dossier.
+
+    Args:
+        config: Configuration complète (``ocr.languages``, ``ocr.tessdata_dir``,
+            ``ocr.tessdata_url``).
+        executable: Chemin de ``tesseract``.
+
+    Returns:
+        Dossier ``tessdata`` local utilisé, ou ``None`` si l'installation
+        système suffit.
+
+    Raises:
+        RuntimeError: Si une langue manque et ne peut pas être téléchargée.
+    """
+    wanted = {lang for lang in str(config["ocr"]["languages"]).split("+") if lang}
+    local_setting = str(config["ocr"].get("tessdata_dir", "") or "").strip()
+    local_dir = resolve_path(local_setting) if local_setting else None
+    if local_dir is not None and all(
+        (local_dir / f"{lang}.traineddata").is_file() for lang in wanted
+    ):
+        os.environ["TESSDATA_PREFIX"] = str(local_dir)
+        return local_dir
+    available = installed_languages(executable)
+    missing = wanted - available
+    if not missing:
+        return None
+    if local_dir is None:
+        raise RuntimeError(
+            f"Langues Tesseract manquantes : {sorted(missing)}. "
+            "Installez-les ou renseignez ocr.tessdata_dir."
+        )
+    local_dir.mkdir(parents=True, exist_ok=True)
+    system_dir = Path(executable).parent / "tessdata"
+    for lang in wanted | {"osd"}:
+        target = local_dir / f"{lang}.traineddata"
+        source = system_dir / f"{lang}.traineddata"
+        if target.is_file():
+            continue
+        if source.is_file():
+            shutil.copy2(source, target)
+            continue
+        url = str(config["ocr"]["tessdata_url"]).format(lang=lang)
+        LOGGER.info("Telechargement de la langue Tesseract %s", lang)
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "ocr-extraction-academic/1.0"}
+            )
+            with urllib.request.urlopen(request, timeout=120) as response:
+                target.write_bytes(response.read())
+        except OSError as exc:
+            if lang == "osd":
+                continue
+            raise RuntimeError(
+                f"Langue Tesseract {lang} introuvable et non telechargeable ({url})."
+            ) from exc
+    os.environ["TESSDATA_PREFIX"] = str(local_dir)
+    LOGGER.info("Langues Tesseract lues depuis %s", local_dir)
+    return local_dir
 
 
 def ensure_poppler(config: dict[str, Any]) -> str | None:
@@ -280,11 +383,15 @@ class DocumentResult:
         source: Chemin ou identifiant.
         fields: Champs indexés par leur nom.
         raw_text: Texte OCR brut.
+        items: Articles achetés ``{"label", "quantity", "price"}``.
+        date_order: Explication de l'ordre jour/mois retenu pour la date.
     """
 
     source: str
     fields: dict[str, ExtractedField]
     raw_text: str = ""
+    items: list[dict[str, Any]] = field(default_factory=list)
+    date_order: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         """Sérialise le document. Le total est un flottant lorsqu'il est parsé.
@@ -306,4 +413,16 @@ class DocumentResult:
                 "evidence": item.evidence,
                 "method": item.method,
             }
-        return {"source": self.source, "fields": payload, "raw_text": self.raw_text}
+        for name in ("vat",):
+            if name in payload and payload[name]["value"] not in {None, ""}:
+                try:
+                    payload[name]["value"] = float(payload[name]["value"])
+                except (TypeError, ValueError):
+                    pass
+        return {
+            "source": self.source,
+            "fields": payload,
+            "items": self.items,
+            "date_order": self.date_order,
+            "raw_text": self.raw_text,
+        }

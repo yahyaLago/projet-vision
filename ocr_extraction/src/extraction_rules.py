@@ -1,4 +1,5 @@
-"""Règles d'extraction : date, total, numéro de facture, société, adresse.
+"""Règles d'extraction : date, total, numéro de facture, société, adresse,
+et champs complémentaires (TVA, moyen de paiement, devise, articles).
 
 Chaque expression est documentée avec ce qu'elle capture et des exemples
 positifs et négatifs. SROIE n'annote pas de numéro de facture : ce champ
@@ -51,6 +52,11 @@ INVOICE_TOKEN = re.compile(r"\b[A-Z0-9][A-Z0-9\-\/]{2,}\b", re.IGNORECASE)
 
 # Code postal français ou bloc d'adresse anglaise, utilisé avec les mots-clés.
 # Positifs : "75002", "69006". Négatifs : "12.50", "2024" (4 chiffres).
+# Heure : "8:13:39", "20:15", "8.13 PM", "813,39 PM" (OCR qui a perdu les ":").
+TIME = re.compile(
+    r"\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,4}[.,:]\d{2}\s?(?:AM|PM)\b", re.IGNORECASE
+)
+
 POSTAL = re.compile(r"(?<![\w\-])\d{5}\b")
 
 MONTHS = {
@@ -230,6 +236,226 @@ def normalize_text(value: str) -> str:
     return " ".join(cleaned.split())
 
 
+# Indices de l'ordre jour/mois. Un ticket en dollars US écrit le mois
+# d'abord (04/05/2024 = 5 avril) ; un ticket en euros, en ringgit (SROIE)
+# ou en livres écrit le jour d'abord (04/05/2024 = 4 mai).
+MONTH_FIRST_HINTS = re.compile(r"(?<![A-Z])(?:US\$|USD)(?![A-Z])|\$\s?\d", re.IGNORECASE)
+DAY_FIRST_HINTS = re.compile(
+    r"€|(?<![A-Z])(?:EUR|TVA|TTC|HT|RM|MYR|GST|SST|GBP|VAT)(?![A-Z])|£",
+    re.IGNORECASE,
+)
+
+# Devises reconnues, du plus spécifique au plus général.
+CURRENCIES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("EUR", re.compile(r"€|(?<![A-Z])EUR(?:OS?)?(?![A-Z])", re.IGNORECASE)),
+    ("MYR", re.compile(r"(?<![A-Z])(?:RM|MYR)(?![A-Z])", re.IGNORECASE)),
+    ("GBP", re.compile(r"£|(?<![A-Z])GBP(?![A-Z])", re.IGNORECASE)),
+    ("USD", re.compile(r"US\$|(?<![A-Z])USD(?![A-Z])|\$", re.IGNORECASE)),
+)
+
+# Taxe : TVA (France), GST/SST (Malaisie, SROIE), VAT, TAX.
+# Positifs : "TVA 20% 3.40", "GST 6% 0.54", "TAX 1.20".
+# Négatifs : "TOTAL TTC 20.40" (TTC n'est pas une ligne de taxe), "SUBTOTAL 5.00".
+VAT_KEYWORD = re.compile(
+    r"(?<![A-Z])(?:TVA|GST|SST|VAT|TAX(?:E)?)(?![A-Z])", re.IGNORECASE
+)
+PERCENT = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?\s?%")
+
+# Moyens de paiement : mot-clé -> valeur normalisée.
+PAYMENT_METHODS: tuple[tuple[str, str], ...] = (
+    ("VISA", "card"),
+    ("MASTERCARD", "card"),
+    ("MASTER CARD", "card"),
+    ("AMEX", "card"),
+    ("CREDIT CARD", "card"),
+    ("DEBIT CARD", "card"),
+    ("CARTE BANCAIRE", "card"),
+    ("CARTE", "card"),
+    ("CB", "card"),
+    ("CARD", "card"),
+    ("ESPECES", "cash"),
+    ("CASH", "cash"),
+    ("CHEQUE", "cheque"),
+    ("CHECK", "cheque"),
+    ("E-WALLET", "mobile"),
+    ("EWALLET", "mobile"),
+    ("APPLE PAY", "mobile"),
+    ("GOOGLE PAY", "mobile"),
+)
+
+# Lignes qui ne sont jamais des articles, même si elles portent un montant.
+NOT_ITEM = re.compile(
+    r"(?<![A-Z])(?:TOTAL|SUBTOTAL|SOUS[- ]?TOTAL|TVA|GST|SST|VAT|TAX|CHANGE|RENDU|"
+    r"MONNAIE|CASH|ESPECES|CARD|CARTE|CB|VISA|MASTERCARD|ROUNDING|ARRONDI|"
+    r"AMOUNT|MONTANT|NET|PAYE|PAID|TENDER|BALANCE|REMISE|DISCOUNT|DISC)(?![A-Z])",
+    re.IGNORECASE,
+)
+# Quantité : "2 x CROISSANT", "CROISSANT x2", "3x8.00" (3 à 8,00 l'unité).
+QUANTITY = re.compile(r"(?<![\d.,])(?P<qty>\d{1,3})\s?[xX*]\s?(?=\d|[A-Za-z]|$)|(?<![A-Za-z])[xX](?P<qty2>\d{1,3})\b")
+# Ce qui n'appartient pas au libellé d'un article : montants, prix unitaires
+# "x8.00", montants négatifs (remises). Un code produit seul ("0025679")
+# est gardé comme libellé.
+LABEL_NOISE = re.compile(
+    r"-?\d+\s?[.,]\s?\d{2}\b|(?<![A-Za-z])[xX*]\s?\d+(?:[.,]\s?\d+)?"
+)
+
+
+def infer_day_first(lines: list[OcrLine], default: bool = True) -> tuple[bool, str]:
+    """Devine si les dates du document s'écrivent jour d'abord.
+
+    Ordre des indices, du plus sûr au moins sûr :
+
+    1. une date du document où un nombre dépasse 12 tranche directement
+       (``25/12/2018`` est forcément jour/mois) ;
+    2. la devise et les mots de taxe : ``$`` / ``USD`` → mois d'abord ;
+       ``€``, ``TVA``, ``RM``, ``GST``… → jour d'abord ;
+    3. sinon, la valeur par défaut de la configuration.
+
+    Args:
+        lines: Lignes du document.
+        default: Ordre par défaut (``extraction.date_day_first``).
+
+    Returns:
+        ``(jour_d_abord, raison)``. La raison est écrite dans le JSON pour
+        expliquer le choix.
+    """
+    for line in lines:
+        for match in DATE_NUMERIC.finditer(line.text):
+            first, second = int(match.group("day")), int(match.group("month"))
+            if first > 12 >= second:
+                return True, f"date non ambigue dans le document ({match.group(0)})"
+            if second > 12 >= first:
+                return False, f"date non ambigue dans le document ({match.group(0)})"
+    text = "\n".join(line.text for line in lines)
+    month_first = MONTH_FIRST_HINTS.search(text)
+    day_first = DAY_FIRST_HINTS.search(text)
+    if month_first and not day_first:
+        return False, f"indice de format americain ({month_first.group(0).strip()})"
+    if day_first and not month_first:
+        return True, f"indice de format jour/mois ({day_first.group(0).strip()})"
+    return default, "valeur par defaut de la configuration"
+
+
+def extract_extra_fields(
+    lines: list[OcrLine], method: str = "rules"
+) -> dict[str, ExtractedField]:
+    """Champs complémentaires : TVA, moyen de paiement, devise.
+
+    Ces champs ne sont pas annotés dans SROIE : ils ne sont pas évalués,
+    seulement extraits.
+
+    Args:
+        lines: Lignes du document.
+        method: Nom de méthode écrit dans les champs.
+
+    Returns:
+        ``vat``, ``payment_method`` et ``currency``.
+    """
+    vat, vat_evidence = _vat(lines)
+    payment, payment_evidence = _payment(lines)
+    currency, currency_evidence = _currency(lines)
+    found = {
+        "vat": (vat, vat_evidence),
+        "payment_method": (payment, payment_evidence),
+        "currency": (currency, currency_evidence),
+    }
+    return {
+        name: ExtractedField(
+            name=name,
+            value=value,
+            confidence=0.7 if value else 0.0,
+            evidence=evidence,
+            method=method,
+        )
+        for name, (value, evidence) in found.items()
+    }
+
+
+def extract_items(lines: list[OcrLine]) -> list[dict[str, object]]:
+    """Liste des articles achetés : libellé, quantité, prix.
+
+    Un article est une ligne située avant la première ligne de total, qui
+    porte un montant positif et aucun mot-clé de total, taxe ou paiement.
+    Le prix retenu est le **dernier** montant de la ligne (le total de la
+    ligne : sur ``3x8.00 24.00``, c'est 24,00). La quantité est lue dans
+    ``2 x``, ``x2`` ou ``3x8.00``.
+
+    Args:
+        lines: Lignes du document, de haut en bas.
+
+    Returns:
+        Une entrée ``{"label", "quantity", "price"}`` par article.
+    """
+    items: list[dict[str, object]] = []
+    for line in lines:
+        folded = _strip_accents(line.text.upper())
+        if _contains_keyword(folded, "TOTAL") and not _contains_keyword(
+            folded, "SUBTOTAL"
+        ):
+            break
+        if NOT_ITEM.search(folded):
+            continue
+        if normalize_date(line.text) or POSTAL.search(line.text):
+            continue
+        matches = list(AMOUNT.finditer(line.text))
+        if not matches:
+            continue
+        last = matches[-1]
+        if line.text[: last.start()].rstrip().endswith("-"):
+            continue  # montant négatif : une remise, pas un article
+        price = normalize_amount(last.group(0))
+        quantity = 1
+        qty_match = QUANTITY.search(line.text)
+        if qty_match:
+            quantity = int(qty_match.group("qty") or qty_match.group("qty2"))
+        label = LABEL_NOISE.sub(" ", QUANTITY.sub(" ", line.text))
+        label = re.sub(r"[^\w\s.&'/-]", " ", label)
+        # Codes de taxe d'une lettre en bout de ligne ("S", "SR", "Z") retirés.
+        words = [word for word in label.split() if len(word) > 1 or word.isdigit()]
+        label = " ".join(words).strip(" .-/")
+        if len([char for char in label if char.isalnum()]) < 2 or price is None or float(price) <= 0:
+            continue
+        items.append({"label": label, "quantity": quantity, "price": float(price)})
+    return items
+
+
+def _vat(lines: list[OcrLine]) -> tuple[str | None, str]:
+    """Montant de taxe : ligne avec TVA/GST/VAT/TAX, hors ligne de total TTC."""
+    for line in lines:
+        folded = _strip_accents(line.text.upper())
+        if not VAT_KEYWORD.search(folded):
+            continue
+        if _contains_keyword(folded, "TOTAL") and not PERCENT.search(line.text):
+            continue
+        # Retire le taux (20 %, 6 %) pour ne pas le prendre pour le montant.
+        without_rate = PERCENT.sub(" ", line.text)
+        amounts = list(AMOUNT.finditer(without_rate))
+        if not amounts:
+            continue
+        value = normalize_amount(amounts[-1].group(0))
+        if value is not None:
+            return value, line.text
+    return None, ""
+
+
+def _payment(lines: list[OcrLine]) -> tuple[str | None, str]:
+    """Moyen de paiement : premier mot-clé reconnu, du plus précis au plus vague."""
+    for keyword, value in PAYMENT_METHODS:
+        for line in lines:
+            if _contains_keyword(_strip_accents(line.text.upper()), keyword):
+                return value, line.text
+    return None, ""
+
+
+def _currency(lines: list[OcrLine]) -> tuple[str | None, str]:
+    """Devise du ticket, d'après les symboles et codes ISO."""
+    for code, pattern in CURRENCIES:
+        for line in lines:
+            if pattern.search(line.text):
+                return code, line.text
+    return None, ""
+
+
 def extract_fields(
     lines: list[OcrLine], config: dict, method: str = "rules"
 ) -> dict[str, ExtractedField]:
@@ -244,7 +470,7 @@ def extract_fields(
         Les cinq champs cibles. ``value`` vaut ``None`` lorsqu'aucune règle
         n'a abouti.
     """
-    day_first = bool(config["extraction"]["date_day_first"])
+    day_first, _reason = date_order(lines, config)
     company = _company(lines, config)
     date_field = _date(lines, day_first)
     address = _address(lines, config)
@@ -269,7 +495,66 @@ def extract_fields(
     }
 
 
+def date_order(lines: list[OcrLine], config: dict) -> tuple[bool, str]:
+    """Ordre jour/mois à utiliser pour ce document.
+
+    Si ``extraction.infer_date_order`` est actif, l'ordre est déduit du
+    document (``infer_day_first``) ; sinon la valeur fixe de la
+    configuration s'applique.
+
+    Returns:
+        ``(jour_d_abord, raison)``.
+    """
+    default = bool(config["extraction"]["date_day_first"])
+    if not bool(config["extraction"].get("infer_date_order", False)):
+        return default, "valeur fixe de la configuration"
+    return infer_day_first(lines, default)
+
+
+# Numéro d'enregistrement accolé au nom : "(SA0264195-T)", "JM0325955-V",
+# "(CO REG :860671-D)", "(001451637-M)".
+COMPANY_REGISTRATION = re.compile(
+    r"\(?\s*(?:CO\.?\s*REG\.?\s*(?:NO\.?)?\s*:?\s*)?[A-Z]{0,3}\d{5,}-[A-Z]\s*\)?",
+    re.IGNORECASE,
+)
+
+
 def _company(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
+    """Nom de la société.
+
+    1. Parmi les premières lignes (``company_search_lines``), une ligne qui
+       porte une forme juridique (``SDN BHD``, ``ENTERPRISE``, ``SARL``,
+       ``LTD``…) est le nom de la société. Si la ligne précédente ouvre une
+       parenthèse non fermée, le nom était coupé en deux : on les réunit.
+    2. Sinon, premières lignes majoritairement en capitales, hors date,
+       montant et code postal.
+
+    Les numéros d'enregistrement accolés au nom sont retirés.
+    """
+    section = config["extraction"]
+    suffixes = [str(item).upper() for item in section.get("company_suffixes", [])]
+    search = int(section.get("company_search_lines", 6))
+    for index, line in enumerate(lines[:search]):
+        folded = _strip_accents(line.text.upper())
+        if not any(_contains_keyword(folded, suffix) for suffix in suffixes):
+            continue
+        if ADDRESS_STOP.search(folded.replace("SDN", "").replace("BHD", "")):
+            continue
+        parts = [line.text.strip()]
+        if index > 0 and lines[index - 1].text.count("(") > lines[index - 1].text.count(")"):
+            parts.insert(0, lines[index - 1].text.strip())
+        name = _clean_company(" ".join(parts))
+        if name:
+            return name, line.text
+    return _company_by_case(lines, config)
+
+
+def _clean_company(text: str) -> str:
+    """Retire les numéros d'enregistrement et les espaces superflus."""
+    return " ".join(COMPANY_REGISTRATION.sub(" ", text).split()).strip(" -:")
+
+
+def _company_by_case(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
     """Premières lignes majoritairement en capitales, hors date et montant."""
     ratio = float(config["extraction"]["uppercase_ratio"])
     limit = int(config["extraction"]["company_max_lines"])
@@ -282,7 +567,7 @@ def _company(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         chosen.append(line.text.strip())
     if not chosen:
         return None, ""
-    return " ".join(chosen), chosen[0]
+    return _clean_company(" ".join(chosen)) or None, chosen[0]
 
 
 def _is_company_line(text: str, ratio: float) -> bool:
@@ -292,7 +577,8 @@ def _is_company_line(text: str, ratio: float) -> bool:
         return False
     if normalize_date(text) or AMOUNT.search(text) or POSTAL.search(text):
         return False
-    if find_invoice(text):
+    # Une ligne "N° ..." / "INVOICE ..." n'est pas un nom de société.
+    if INVOICE_KEYWORD.search(text):
         return False
     upper = sum(char.isupper() for char in letters) / len(letters)
     return upper >= ratio
@@ -307,8 +593,109 @@ def _date(lines: list[OcrLine], day_first: bool) -> tuple[str | None, str]:
     return None, ""
 
 
+# Une ligne qui contient l'un de ces mots n'appartient pas à l'adresse
+# (téléphone, numéro d'enregistrement, identifiant fiscal, e-mail…).
+ADDRESS_STOP = re.compile(
+    r"(?<![A-Z])(?:TEL|TEL NO|PHONE|FAX|H/P|GST|SST|REG|ROC|CO NO|COMPANY NO|"
+    r"SDN|BHD|ENTERPRISE|TRADING|INVOICE|FACTURE|RECEIPT|CASHIER|EMAIL|WWW|"
+    r"SIRET|SIREN|TVA|DATE|TIME)(?![A-Z])|@",
+    re.IGNORECASE,
+)
+DOCUMENT_WORD = re.compile(
+    r"(?<![A-Z])(?:FACTURE|INVOICE|INV|RECEIPT|RECU|DOCUMENT|BILL|ORDER)(?![A-Z])"
+)
+# Numéro d'enregistrement d'entreprise collé en tête de ligne : "789417-W".
+REGISTRATION_PREFIX = re.compile(r"^\s*\(?\d{5,9}-[A-Z]\)?(?:\s+|$)")
+# Début typique d'une adresse : "NO 37,", "LOT 12", "12, JALAN", "12 RUE".
+ADDRESS_START = re.compile(r"^\s*(?:NO\.?\s*\d|LOT\s*\d|\d+[A-Z]?\s*[,\-/ ])", re.IGNORECASE)
+
+
 def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
-    """Lignes qui contiennent un mot-clé de voie ou un code postal."""
+    """Bloc d'adresse : la ligne du code postal et les lignes d'adresse qui la précèdent.
+
+    Sur un ticket, l'adresse occupe souvent plusieurs lignes consécutives
+    (numéro et rue, quartier, code postal et ville). On repère la ligne qui
+    porte le code postal, puis on remonte tant que les lignes ressemblent à
+    une adresse (mot-clé de voie, numéro de rue, virgule finale) et ne
+    contiennent pas de mot d'arrêt (téléphone, n° d'enregistrement…). Une
+    région connue sur la ligne suivante est ajoutée.
+
+    Sans code postal, on retombe sur les lignes qui portent un mot-clé de voie.
+    """
+    keywords = tuple(
+        str(item).upper() for item in config["extraction"]["address_keywords"]
+    )
+    regions = tuple(
+        str(item).upper() for item in config["extraction"].get("address_regions", [])
+    )
+    max_lines = int(config["extraction"].get("address_max_lines", 4))
+    folded_lines = [_strip_accents(line.text.upper()) for line in lines]
+
+    def has_keyword(index: int) -> bool:
+        return any(_contains_keyword(folded_lines[index], key) for key in keywords)
+
+    def looks_like_address(index: int) -> bool:
+        text = lines[index].text
+        if ADDRESS_STOP.search(folded_lines[index]) or normalize_date(text):
+            return False
+        return (
+            has_keyword(index)
+            or ADDRESS_START.search(text) is not None
+            or text.rstrip().endswith(",")
+        )
+
+    postal_index = None
+    for index, line in enumerate(lines):
+        if POSTAL.search(line.text) is None:
+            continue
+        # "NO. 53, JALAN..." est un numéro de rue, pas de facture : seul un
+        # mot explicite (facture, reçu, document) exclut la ligne.
+        if DOCUMENT_WORD.search(folded_lines[index]) or normalize_date(line.text):
+            continue
+        if re.search(r"(?<![A-Z])(?:TEL|FAX|PHONE)(?![A-Z])", folded_lines[index]):
+            continue
+        postal_index = index
+        break
+
+    if postal_index is not None:
+        start = postal_index
+        while (
+            start > 0
+            and postal_index - start + 1 < max_lines
+            and looks_like_address(start - 1)
+        ):
+            start -= 1
+        end = postal_index
+        following = postal_index + 1
+        if following < len(lines) and any(
+            _contains_keyword(folded_lines[following], region) for region in regions
+        ):
+            if not ADDRESS_STOP.search(folded_lines[following]):
+                end = following
+        chosen = [
+            _clean_address_line(lines[index].text) for index in range(start, end + 1)
+        ]
+        return " ".join(part for part in chosen if part), lines[postal_index].text
+
+    return _address_by_keywords(lines, config)
+
+
+def _clean_address_line(text: str) -> str:
+    """Retire d'une ligne d'adresse ce qui n'en fait pas partie.
+
+    Le texte d'une même rangée du ticket est parfois fusionné en une ligne
+    (``45600 BATANG BERJUNTAI RECEIPT NO. : CS1801 DATE : ...``) : on coupe au
+    premier mot d'arrêt. Un numéro d'enregistrement en tête est retiré.
+    """
+    cleaned = REGISTRATION_PREFIX.sub("", text)
+    stop = ADDRESS_STOP.search(_strip_accents(cleaned.upper()))
+    if stop is not None and stop.start() > 0:
+        cleaned = cleaned[: stop.start()]
+    return cleaned.strip()
+
+
+def _address_by_keywords(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
+    """Repli : lignes qui contiennent un mot-clé de voie ou un code postal."""
     keywords = tuple(
         str(item).upper() for item in config["extraction"]["address_keywords"]
     )
@@ -329,23 +716,75 @@ def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
 
 
 def _total(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
-    """Montant porté par le mot-clé le plus prioritaire, en dernier recours le dernier total."""
-    strong = [str(item).upper() for item in config["extraction"]["total_keywords"]]
-    weak = [str(item).upper() for item in config["extraction"]["total_keywords_weak"]]
-    best: tuple[int, str, str] | None = None
+    """Total payé.
+
+    1. Les lignes candidates portent un mot-clé de total (``total_keywords``,
+       du plus fiable au moins fiable : ``GRAND TOTAL``, ``NETT TOTAL``,
+       ``TOTAL ROUNDED``… puis ``TOTAL`` seul).
+    2. Les pièges sont écartés (``total_exclude``) : ``TOTAL QTY`` est une
+       quantité, ``TOTAL EXCL GST`` un montant hors taxe, ``TOTAL GST`` la
+       taxe seule, ``TOTAL SAVINGS`` une remise…
+    3. Le mot-clé le plus fiable l'emporte ; à égalité, le plus grand montant
+       (le total final est au moins égal aux montants intermédiaires).
+    4. Sans candidat, un sous-total (``total_keywords_weak``) sert de repli.
+
+    Le montant retenu est le dernier de la ligne : sur ``TOTAL QTY 3
+    TOTAL 12.50`` ou ``TOTAL INCL GST 6% 53.55``, c'est lui le total.
+    """
+    section = config["extraction"]
+    strong = [str(item).upper() for item in section["total_keywords"]]
+    weak = [str(item).upper() for item in section["total_keywords_weak"]]
+    exclude = [str(item).upper() for item in section.get("total_exclude", [])]
+    best: tuple[int, float, str, str] | None = None
+    fallback: tuple[float, str, str] | None = None
     for line in lines:
         folded = _strip_accents(line.text.upper())
-        amount = normalize_amount(line.text)
-        if amount is None:
+        amount = _last_amount(line.text)
+        if amount is None or float(amount) <= 0.0:
             continue
-        rank = _keyword_rank(folded, strong, weak)
+        if any(_contains_keyword(folded, keyword) for keyword in weak):
+            if fallback is None or float(amount) > fallback[0]:
+                fallback = (float(amount), amount, line.text)
+            continue
+        if any(_contains_keyword(folded, keyword) for keyword in exclude):
+            continue
+        rank = next(
+            (
+                index
+                for index, keyword in enumerate(strong)
+                if _contains_keyword(folded, keyword)
+            ),
+            None,
+        )
         if rank is None:
             continue
-        if best is None or rank < best[0]:
-            best = (rank, amount, line.text)
-    if best is None:
-        return None, ""
-    return best[1], best[2]
+        candidate = (rank, -float(amount), amount, line.text)
+        if best is None or candidate[:2] < best[:2]:
+            best = candidate
+    if best is not None:
+        return best[2], best[3]
+    if fallback is not None:
+        return fallback[1], fallback[2]
+    return None, ""
+
+
+def total_from_line(text: str) -> str | None:
+    """Montant total d'une ligne choisie par le classifieur.
+
+    Une ligne qui contient une date ou une heure n'est pas une ligne de
+    total : ``25/12/2018 8:13:39 PM`` ne doit pas donner ``813.39``.
+    """
+    if normalize_date(text) or TIME.search(text):
+        return None
+    return _last_amount(text)
+
+
+def _last_amount(text: str) -> str | None:
+    """Dernier montant à deux décimales d'une ligne, taux en % exclus."""
+    matches = list(AMOUNT.finditer(PERCENT.sub(" ", text.replace("\u00a0", " "))))
+    if not matches:
+        return None
+    return normalize_amount(matches[-1].group(0))
 
 
 def _keyword_rank(folded: str, strong: list[str], weak: list[str]) -> int | None:
@@ -388,6 +827,10 @@ def find_invoice(text: str) -> str | None:
     tokens = INVOICE_TOKEN.findall(tail) or INVOICE_TOKEN.findall(text)
     for token in tokens:
         if token.upper() in {"FACTURE", "INVOICE", "INV", "NO", "NUMERO"}:
+            continue
+        # Un identifiant de facture contient au moins un chiffre : "JALAN"
+        # dans "NO. 5, JALAN..." est un nom de rue.
+        if not any(char.isdigit() for char in token):
             continue
         if normalize_date(token) or normalize_amount(token):
             continue

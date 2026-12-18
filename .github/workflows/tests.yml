@@ -1,0 +1,47 @@
+# Intégration continue : à chaque push et pull request, GitHub lance les
+# tests (pytest) et la vérification de style (ruff) des deux applications,
+# sur Linux, avec Python 3.11 et 3.13.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [face_tracking, ocr_extraction]
+        python-version: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ matrix.project }}/requirements.txt
+
+      # Tesseract et Poppler ne sont pas des paquets pip : on les installe
+      # avec apt pour que les tests OCR sur image puissent tourner.
+      - name: Outils systeme (OCR)
+        if: matrix.project == 'ocr_extraction'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra poppler-utils
+
+      - name: Dependances Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Style (ruff)
+        run: ruff check src main.py tests
+
+      - name: Tests (pytest)
+        run: pytest -q

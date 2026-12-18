@@ -3,6 +3,7 @@
 Examples:
     python main.py --input recu.jpg --mode hybrid --output outputs/run
     python main.py --input dossier --mode rules --dpi 150 --no-deskew
+    python main.py --input ticket_froisse.jpg --engine easyocr
     python main.py --evaluate
 """
 
@@ -33,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default=None, help="YAML alternatif.")
     parser.add_argument("--input", default=None, help="Image, PDF, texte ou dossier.")
     parser.add_argument("--mode", choices=["rules", "ml", "hybrid"], default=None)
+    parser.add_argument(
+        "--engine",
+        choices=["tesseract", "easyocr"],
+        default=None,
+        help="Moteur OCR : tesseract (defaut) ou easyocr (pip install easyocr).",
+    )
     parser.add_argument("--dpi", type=int, default=None)
     parser.add_argument("--deskew", dest="deskew", action="store_true")
     parser.add_argument("--no-deskew", dest="deskew", action="store_false")
@@ -69,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
         config["preprocessing"]["deskew"] = args.deskew
     if args.mode is not None:
         config["extraction"]["mode"] = args.mode
+    if args.engine is not None:
+        config["ocr"]["engine"] = args.engine
     if args.evaluate:
         outputs = run_evaluation(config)
         for name, path in outputs.items():
@@ -77,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.input:
         raise ValueError("Precisez --input ou --evaluate.")
     suffix = Path(args.input).suffix.lower()
-    if suffix != ".txt":
+    if suffix != ".txt" and config["ocr"].get("engine", "tesseract") == "tesseract":
         ensure_tesseract(config)
     extractor = InformationExtractor(config)
     results = extractor.extract_path(args.input, mode=args.mode)

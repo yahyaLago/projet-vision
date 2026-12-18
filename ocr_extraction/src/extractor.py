@@ -25,19 +25,25 @@ from src.data_loader import (
     split_documents,
 )
 from src.extraction_rules import (
+    date_order,
+    extract_extra_fields,
     extract_fields,
-    normalize_amount,
+    extract_items,
     normalize_date,
     normalize_text,
+    total_from_line,
 )
 from src.line_classifier import LineClassifier, LineExample, LinePrediction
-from src.ocr import TesseractOcr, lines_from_text
+from src.ocr import OcrEngine, create_ocr_engine, lines_from_text
 from src.preprocessing import Preprocessor
 from src.utils import DocumentResult, ExtractedField, OcrLine, ensure_dir, resolve_path
 
 LOGGER = logging.getLogger(__name__)
 
 TARGET_FIELDS = ("company", "date", "address", "total", "invoice_number")
+# Champs complémentaires, extraits par règles dans tous les modes (non évalués).
+EXTRA_FIELDS = ("vat", "payment_method", "currency")
+ALL_FIELDS = TARGET_FIELDS + EXTRA_FIELDS
 
 
 class InformationExtractor:
@@ -53,7 +59,7 @@ class InformationExtractor:
         """
         self.config = config
         self.preprocessor = Preprocessor(config)
-        self._ocr: TesseractOcr | None = None
+        self._ocr: OcrEngine | None = None
         self.classifier = classifier
         self.mode = str(config["extraction"]["mode"])
 
@@ -100,19 +106,24 @@ class InformationExtractor:
             raise ValueError(f"Mode inconnu : {selected}")
         rules = extract_fields(lines, self.config, method="rules")
         if selected == "rules":
-            return DocumentResult(
-                source=source, fields=rules, raw_text=raw_text or _join(lines)
+            fields = rules
+        else:
+            predictions = self._model().predict(lines)
+            learned = self._from_predictions(lines, predictions, rules)
+            rule_first = set(
+                self.config["extraction"].get(
+                    "hybrid_rule_first", ["date", "total", "invoice_number"]
+                )
             )
-        predictions = self._model().predict(lines)
-        learned = self._from_predictions(lines, predictions, rules)
-        if selected == "ml":
-            return DocumentResult(
-                source=source, fields=learned, raw_text=raw_text or _join(lines)
-            )
+            fields = learned if selected == "ml" else _hybrid(rules, learned, rule_first)
+        fields.update(extract_extra_fields(lines, method=selected))
+        _day_first, reason = date_order(lines, self.config)
         return DocumentResult(
             source=source,
-            fields=_hybrid(rules, learned),
+            fields=fields,
             raw_text=raw_text or _join(lines),
+            items=extract_items(lines),
+            date_order=reason,
         )
 
     def extract_image(
@@ -137,8 +148,9 @@ class InformationExtractor:
             RuntimeError: Si Tesseract n'est pas installé.
             ValueError: Si l'image est vide.
         """
-        prepared = self.preprocessor.apply(image)
-        raw_text, lines = self._tesseract().extract(prepared, psm=psm)
+        engine = self._engine()
+        prepared = self.preprocessor.apply(image) if engine.wants_preprocessing else image
+        raw_text, lines = engine.extract(prepared, psm=psm)
         return self.extract_lines(lines, source=source, mode=mode, raw_text=raw_text)
 
     def extract_path(
@@ -171,9 +183,12 @@ class InformationExtractor:
                 pages = self.preprocessor.pdf_to_images(item)
                 lines: list[OcrLine] = []
                 texts: list[str] = []
+                engine = self._engine()
                 for page in pages:
-                    raw_text, page_lines = self._tesseract().extract(
+                    raw_text, page_lines = engine.extract(
                         self.preprocessor.apply(page)
+                        if engine.wants_preprocessing
+                        else page
                     )
                     texts.append(raw_text)
                     lines.extend(page_lines)
@@ -207,8 +222,9 @@ class InformationExtractor:
         with summary.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)
             header = ["source"]
-            for name in TARGET_FIELDS:
+            for name in ALL_FIELDS:
                 header.extend([name, f"{name}_confidence"])
+            header.append("items")
             writer.writerow(header)
             for index, result in enumerate(results):
                 payload_path = output / f"document_{index:04d}.json"
@@ -217,10 +233,12 @@ class InformationExtractor:
                     encoding="utf-8",
                 )
                 row: list[str] = [result.source]
-                for name in TARGET_FIELDS:
-                    field = result.fields[name]
-                    row.append("" if field.value is None else str(field.value))
-                    row.append(f"{field.confidence:.4f}")
+                for name in ALL_FIELDS:
+                    field = result.fields.get(name)
+                    value = None if field is None else field.value
+                    row.append("" if value is None else str(value))
+                    row.append(f"{0.0 if field is None else field.confidence:.4f}")
+                row.append(str(len(result.items)))
                 writer.writerow(row)
         LOGGER.info("Resultats ecrits dans %s", output)
         return summary
@@ -239,10 +257,10 @@ class InformationExtractor:
         self.classifier.save()
         return self.classifier
 
-    def _tesseract(self) -> TesseractOcr:
-        """Crée le client Tesseract au premier usage."""
+    def _engine(self) -> OcrEngine:
+        """Crée le moteur OCR (Tesseract ou EasyOCR) au premier usage."""
         if self._ocr is None:
-            self._ocr = TesseractOcr(self.config)
+            self._ocr = create_ocr_engine(self.config)
         return self._ocr
 
     def _from_predictions(
@@ -265,17 +283,15 @@ class InformationExtractor:
         fields["company"] = _value_from_lines(
             "company", grouped["company"], lambda text: text.strip()
         )
+        day_first, _reason = date_order(lines, self.config)
         fields["date"] = _value_from_lines(
             "date",
             grouped["date"],
-            lambda text: normalize_date(
-                text, day_first=bool(self.config["extraction"]["date_day_first"])
-            )
-            or "",
+            lambda text: normalize_date(text, day_first=day_first) or "",
         )
         fields["address"] = _join_class(grouped["address"])
         fields["total"] = _value_from_lines(
-            "total", grouped["total"], lambda text: normalize_amount(text) or ""
+            "total", grouped["total"], lambda text: total_from_line(text) or ""
         )
         invoice = rules["invoice_number"]
         fields["invoice_number"] = ExtractedField(
@@ -342,15 +358,23 @@ def _join_class(pairs: list[tuple[OcrLine, LinePrediction]]) -> ExtractedField:
 
 
 def _hybrid(
-    rules: dict[str, ExtractedField], learned: dict[str, ExtractedField]
+    rules: dict[str, ExtractedField],
+    learned: dict[str, ExtractedField],
+    rule_first: set[str] | None = None,
 ) -> dict[str, ExtractedField]:
     """Fusionne règles et classifieur.
 
-    Pour la date et le total, la valeur normalisée par une règle prime en cas
-    de désaccord : la forme est contrainte. Pour la société et l'adresse, la
-    ligne proposée par le classifieur prime. L'accord des deux augmente la
-    confiance.
+    - Les deux sont d'accord : la valeur est retenue avec une confiance accrue.
+    - Désaccord sur un champ de ``rule_first`` : la règle l'emporte si elle a
+      trouvé une valeur. Sur les autres champs, le classifieur l'emporte.
+    - Un seul des deux a trouvé une valeur : elle est retenue (le classifieur
+      sert alors de filet de sécurité quand la règle échoue).
+
+    Sur les reçus réels SROIE, les règles améliorées sont plus exactes que le
+    classifieur sur la société et l'adresse : la configuration met donc tous
+    les champs dans ``rule_first`` (``extraction.hybrid_rule_first``).
     """
+    rule_first = rule_first if rule_first is not None else {"date", "total", "invoice_number"}
     merged: dict[str, ExtractedField] = {}
     for name in TARGET_FIELDS:
         rule = rules[name]
@@ -364,7 +388,7 @@ def _hybrid(
                 learned_field.evidence or rule.evidence,
                 "hybrid",
             )
-        elif name in {"date", "total", "invoice_number"} and rule.value:
+        elif name in rule_first and rule.value:
             merged[name] = ExtractedField(
                 name, rule.value, rule.confidence, rule.evidence, "hybrid"
             )

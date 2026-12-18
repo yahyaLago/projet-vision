@@ -1,9 +1,29 @@
-"""Suivi multi-visages par KCF ou CSRT, avec ré-association par IoU.
+"""Suivi multi-visages : KCF ou CSRT, Kalman, apparence et ré-identification.
 
-Un tracker OpenCV est tenu par visage. Toutes les ``N`` frames, les
-détections sont réassociées aux pistes par l'algorithme hongrois
-(``scipy.optimize.linear_sum_assignment``). Une piste disparaît après
-``K`` échecs consécutifs.
+Principe, pour chaque frame :
+
+1. **Prédiction** : chaque piste avance avec son tracker OpenCV (KCF ou
+   CSRT). Un filtre de Kalman à vitesse constante suit en parallèle le
+   centre de la boîte. Si le tracker OpenCV échoue (visage caché, sorti du
+   filtre), la boîte continue sur la trajectoire prévue par Kalman au lieu
+   de rester figée.
+2. **Association** (frames de détection uniquement) : les détections sont
+   rattachées aux pistes par l'algorithme hongrois
+   (``scipy.optimize.linear_sum_assignment``). Le coût mélange le
+   recouvrement des boîtes (IoU) et la ressemblance des couleurs
+   (histogramme HSV). Un appariement n'est accepté que si l'IoU dépasse
+   le seuil.
+3. **Doublons** : une piste restée sans détection qui recouvre une piste
+   confirmée suit le même visage. Elle est retirée.
+4. **Ré-identification** : une détection sans piste est d'abord comparée
+   aux pistes perdues récemment (mémoire). Si l'apparence correspond, la
+   piste reprend **son ancien identifiant** au lieu d'en recevoir un nouveau.
+   C'est ce qui garde le même ID à un visage qui réapparaît après un
+   croisement.
+5. **Détection adaptative** : la détection, coûteuse, est lancée toutes les
+   ``N`` frames, mais aussi plus tôt quand un tracker vient d'échouer ou
+   quand aucun visage n'est suivi. Cela rattrape notamment un visage dont
+   la taille change (KCF garde une taille fixe et finit par décrocher).
 
 KCF et CSRT vivent dans ``cv2`` ou dans ``cv2.legacy`` selon la version
 d'OpenCV. Les deux emplacements sont essayés.
@@ -21,6 +41,8 @@ Example:
 from __future__ import annotations
 
 import logging
+import math
+from dataclasses import dataclass
 from typing import Any
 
 import cv2
@@ -32,50 +54,189 @@ from src.utils import BBox, Track, iou
 LOGGER = logging.getLogger(__name__)
 
 
+# --------------------------------------------------------------------------
+# Association
+# --------------------------------------------------------------------------
+
+
 def associate_tracks(
     tracks: list[BBox],
     detections: list[BBox],
     iou_threshold: float,
+    similarity: np.ndarray | None = None,
+    appearance_weight: float = 0.0,
 ) -> tuple[list[tuple[int, int]], list[int], list[int]]:
-    """Associe des pistes à des détections par IoU et algorithme hongrois.
+    """Associe des pistes à des détections par l'algorithme hongrois.
 
     Args:
         tracks: Boîtes prédites des pistes, dans l'ordre des pistes.
         detections: Détections de la frame courante.
         iou_threshold: IoU minimal pour accepter un appariement.
+        similarity: Matrice optionnelle ``(pistes, détections)`` de
+            ressemblance d'apparence dans [0, 1].
+        appearance_weight: Poids de l'apparence dans le coût, dans [0, 1].
+            0 revient à une association par IoU seule.
 
     Returns:
         Triplet ``(paires (indice piste, indice détection), pistes libres,
         détections libres)``.
 
     Raises:
-        ValueError: Si le seuil n'est pas dans [0, 1].
+        ValueError: Si le seuil ou le poids n'est pas dans [0, 1], ou si la
+            matrice de similarité n'a pas la bonne forme.
     """
     if not 0.0 <= iou_threshold <= 1.0:
         raise ValueError(f"Seuil IoU hors de [0, 1] : {iou_threshold}")
+    if not 0.0 <= appearance_weight <= 1.0:
+        raise ValueError(f"Poids d'apparence hors de [0, 1] : {appearance_weight}")
     if not tracks:
         return [], [], list(range(len(detections)))
     if not detections:
         return [], list(range(len(tracks))), []
 
-    matrix = np.zeros((len(tracks), len(detections)), dtype=np.float64)
+    overlap = np.zeros((len(tracks), len(detections)), dtype=np.float64)
     for row, track_box in enumerate(tracks):
         for col, detection in enumerate(detections):
-            matrix[row, col] = iou(track_box, detection)
-    cost = 1.0 - matrix
-    rows, cols = linear_sum_assignment(cost)
+            overlap[row, col] = iou(track_box, detection)
+    score = overlap
+    if similarity is not None and appearance_weight > 0.0:
+        if similarity.shape != overlap.shape:
+            raise ValueError(
+                f"Similarite de forme {similarity.shape}, attendu {overlap.shape}"
+            )
+        score = (1.0 - appearance_weight) * overlap + appearance_weight * similarity
+    rows, cols = linear_sum_assignment(1.0 - score)
 
     matches: list[tuple[int, int]] = []
     matched_tracks: set[int] = set()
     matched_dets: set[int] = set()
     for row, col in zip(rows, cols, strict=True):
-        if matrix[row, col] >= iou_threshold:
+        # L'IoU reste la condition d'acceptation : l'apparence départage
+        # des candidats proches, elle ne rapproche pas deux boîtes éloignées.
+        if overlap[row, col] >= iou_threshold:
             matches.append((int(row), int(col)))
             matched_tracks.add(int(row))
             matched_dets.add(int(col))
     free_tracks = [index for index in range(len(tracks)) if index not in matched_tracks]
     free_dets = [index for index in range(len(detections)) if index not in matched_dets]
     return matches, free_tracks, free_dets
+
+
+# --------------------------------------------------------------------------
+# Apparence
+# --------------------------------------------------------------------------
+
+
+def appearance_histogram(
+    frame: np.ndarray, box: BBox, h_bins: int = 16, s_bins: int = 16
+) -> np.ndarray | None:
+    """Calcule la signature couleur d'un visage (histogramme teinte-saturation).
+
+    La luminosité (V) est ignorée pour rester stable quand l'éclairage change.
+
+    Args:
+        frame: Image BGR (ou gris, auquel cas aucune signature n'est calculée).
+        box: Zone du visage.
+        h_bins: Nombre de classes de teinte.
+        s_bins: Nombre de classes de saturation.
+
+    Returns:
+        Histogramme normalisé ``float32``, ou ``None`` si la zone est vide ou
+        si l'image n'a pas de couleur.
+    """
+    if frame is None or frame.ndim != 3:
+        return None
+    height, width = frame.shape[:2]
+    x_pos, y_pos, box_w, box_h = box.clamp(width, height).as_int_tuple()
+    if box_w < 2 or box_h < 2:
+        return None
+    patch = frame[y_pos : y_pos + box_h, x_pos : x_pos + box_w]
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], None, [h_bins, s_bins], [0, 180, 0, 256])
+    cv2.normalize(hist, hist, alpha=1.0, norm_type=cv2.NORM_L1)
+    return hist
+
+
+def appearance_similarity(first: np.ndarray | None, second: np.ndarray | None) -> float:
+    """Ressemblance de deux signatures, dans [0, 1].
+
+    Args:
+        first: Histogramme de ``appearance_histogram``.
+        second: Idem.
+
+    Returns:
+        ``1 - distance de Bhattacharyya``. 1 = couleurs identiques.
+        0 si l'une des signatures manque.
+    """
+    if first is None or second is None:
+        return 0.0
+    distance = cv2.compareHist(first, second, cv2.HISTCMP_BHATTACHARYYA)
+    return float(max(0.0, min(1.0, 1.0 - distance)))
+
+
+# --------------------------------------------------------------------------
+# Kalman
+# --------------------------------------------------------------------------
+
+
+class KalmanCenter:
+    """Filtre de Kalman à vitesse constante sur le centre d'une boîte.
+
+    État : ``(cx, cy, vx, vy)``. Mesure : ``(cx, cy)``. La taille de la boîte
+    n'est pas filtrée : elle vient de la dernière observation.
+    """
+
+    def __init__(
+        self, cx: float, cy: float, process_noise: float, measurement_noise: float
+    ) -> None:
+        """Initialise le filtre sur un centre, vitesse nulle.
+
+        Args:
+            cx: Abscisse initiale du centre.
+            cy: Ordonnée initiale du centre.
+            process_noise: Incertitude du modèle de mouvement. Plus grand =
+                le filtre suit plus vite les changements de vitesse.
+            measurement_noise: Incertitude des mesures. Plus grand = le
+                filtre lisse davantage.
+        """
+        kalman = cv2.KalmanFilter(4, 2)
+        kalman.transitionMatrix = np.array(
+            [[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=np.float32
+        )
+        kalman.measurementMatrix = np.array(
+            [[1, 0, 0, 0], [0, 1, 0, 0]], dtype=np.float32
+        )
+        kalman.processNoiseCov = np.eye(4, dtype=np.float32) * float(process_noise)
+        kalman.measurementNoiseCov = np.eye(2, dtype=np.float32) * float(
+            measurement_noise
+        )
+        kalman.errorCovPost = np.eye(4, dtype=np.float32)
+        kalman.statePost = np.array([[cx], [cy], [0.0], [0.0]], dtype=np.float32)
+        self._kalman = kalman
+
+    def predict(self) -> tuple[float, float]:
+        """Avance d'une frame.
+
+        Returns:
+            Centre prédit ``(cx, cy)``.
+        """
+        state = self._kalman.predict()
+        return float(state[0, 0]), float(state[1, 0])
+
+    def correct(self, cx: float, cy: float) -> None:
+        """Intègre une mesure du centre."""
+        self._kalman.correct(np.array([[cx], [cy]], dtype=np.float32))
+
+    @property
+    def velocity(self) -> tuple[float, float]:
+        """Vitesse estimée ``(vx, vy)`` en pixels par frame."""
+        state = self._kalman.statePost
+        return float(state[2, 0]), float(state[3, 0])
+
+
+# --------------------------------------------------------------------------
+# Trackers OpenCV
+# --------------------------------------------------------------------------
 
 
 def create_opencv_tracker(name: str) -> Any:
@@ -119,13 +280,28 @@ def create_opencv_tracker(name: str) -> Any:
     )
 
 
+# --------------------------------------------------------------------------
+# Gestionnaire multi-pistes
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class _Memory:
+    """Piste perdue gardée en mémoire pour une ré-identification."""
+
+    track: Track
+    lost_at: int
+
+
 class MultiFaceTracker:
     """Gère une piste OpenCV par visage et des identifiants stables.
 
-    Entre deux détections, chaque piste est mise à jour par son tracker.
-    Le jour d'une ré-détection, les boîtes prédites sont réassociées aux
-    détections. Un appariement réinitialise le tracker sur la détection
-    (correction de la dérive) sans changer l'identifiant.
+    Attributes:
+        tracks: Pistes actives.
+        archived: Pistes définitivement terminées (pour l'export).
+        removed_ids: Identifiants supprimés (perdus ou doublons).
+        revived: Nombre de ré-identifications réussies.
+        duplicates_removed: Nombre de pistes supprimées comme doublons.
     """
 
     def __init__(self, config: dict, tracker_name: str | None = None) -> None:
@@ -141,11 +317,44 @@ class MultiFaceTracker:
         self.max_misses = int(section["max_misses"])
         self.iou_threshold = float(section["iou_threshold"])
         self.min_box = int(section["min_box_size"])
+        self.adaptive_redetect = bool(section.get("adaptive_redetect", False))
+        self.min_redetect_gap = max(1, int(section.get("min_redetect_gap", 1)))
+
+        kalman_cfg = section.get("kalman", {}) or {}
+        self.use_kalman = bool(kalman_cfg.get("enabled", False))
+        self.process_noise = float(kalman_cfg.get("process_noise", 0.03))
+        self.measurement_noise = float(kalman_cfg.get("measurement_noise", 1.0))
+
+        appearance_cfg = section.get("appearance", {}) or {}
+        self.use_appearance = bool(appearance_cfg.get("enabled", False))
+        self.appearance_weight = float(appearance_cfg.get("weight", 0.0))
+        self.h_bins = int(appearance_cfg.get("h_bins", 16))
+        self.s_bins = int(appearance_cfg.get("s_bins", 16))
+
+        reid_cfg = section.get("reid", {}) or {}
+        self.use_reid = bool(reid_cfg.get("enabled", False))
+        self.reid_max_age = int(reid_cfg.get("max_age", 0))
+        self.reid_min_similarity = float(reid_cfg.get("min_similarity", 1.0))
+        self.reid_max_distance = float(reid_cfg.get("max_distance", 0.0))
+
         self.tracks: list[Track] = []
         self.archived: list[Track] = []
-        self._next_id = 1
         self.removed_ids: list[int] = []
+        self.revived = 0
+        self.duplicates_removed = 0
+        self._next_id = 1
         self._handlers: dict[int, Any] = {}
+        self._kalmans: dict[int, KalmanCenter] = {}
+        self._signatures: dict[int, np.ndarray | None] = {}
+        self._memory: list[_Memory] = []
+        self._frame_index = 0
+        self._last_detection = -(10**9)
+        self._want_detection = True
+
+    @property
+    def ids_created(self) -> int:
+        """Nombre d'identifiants distincts attribués depuis le début."""
+        return self._next_id - 1
 
     def should_detect(self, frame_index: int) -> bool:
         """Indique si cette frame doit déclencher une détection.
@@ -154,11 +363,18 @@ class MultiFaceTracker:
             frame_index: Indice de frame, à partir de 0.
 
         Returns:
-            Vrai pour la première frame et toutes les ``N`` frames.
+            Vrai pour la première frame, toutes les ``N`` frames et, en mode
+            adaptatif, dès qu'un tracker a échoué ou qu'aucun visage n'est
+            suivi (sans descendre sous ``min_redetect_gap`` frames d'écart).
         """
         if self.redetect_every <= 1:
             return True
-        return frame_index % self.redetect_every == 0
+        if frame_index % self.redetect_every == 0:
+            return True
+        if not self.adaptive_redetect:
+            return False
+        waited = frame_index - self._last_detection
+        return self._want_detection and waited >= self.min_redetect_gap
 
     def step(
         self,
@@ -183,6 +399,7 @@ class MultiFaceTracker:
         """
         if frame is None or frame.size == 0:
             raise ValueError("Frame vide : suivi impossible.")
+        self._frame_index = frame_index
 
         self._predict(frame)
         if detections is None:
@@ -190,62 +407,108 @@ class MultiFaceTracker:
                 if not track.alive:
                     track.misses += 1
             self._drop_lost()
-            self._record(frame_index)
+            self._finish(frame_index)
             return list(self.tracks)
 
+        self._last_detection = frame_index
         predicted = [track.bbox for track in self.tracks]
+        similarity = self._similarity_matrix(frame, detections)
         matches, free_tracks, free_dets = associate_tracks(
-            predicted, detections, self.iou_threshold
+            predicted,
+            detections,
+            self.iou_threshold,
+            similarity=similarity,
+            appearance_weight=self.appearance_weight if self.use_appearance else 0.0,
         )
         matched_track_indexes = {track_index for track_index, _det in matches}
         for track_index, det_index in matches:
-            track = self.tracks[track_index]
-            self._reinit(track, detections[det_index], frame)
+            self._reinit(self.tracks[track_index], detections[det_index], frame)
         for track_index in free_tracks:
-            if track_index not in matched_track_indexes:
-                self.tracks[track_index].misses += 1
+            self.tracks[track_index].misses += 1
         self._drop_duplicates(matched_track_indexes, free_tracks)
         self._drop_lost()
         for det_index in free_dets:
-            self._start(detections[det_index], frame, frame_index)
-        self._record(frame_index)
+            detection = detections[det_index]
+            if not self._revive(detection, frame, frame_index):
+                self._start(detection, frame, frame_index)
+        self._finish(frame_index)
         return list(self.tracks)
 
+    # -- étapes internes ---------------------------------------------------
+
     def _predict(self, frame: np.ndarray) -> None:
-        """Met à jour chaque piste avec son tracker OpenCV."""
+        """Met à jour chaque piste avec son tracker, puis avec Kalman."""
+        height, width = frame.shape[:2]
         for track in self.tracks:
-            handler = self._handlers.get(track.track_id)
-            if handler is None:
-                track.alive = False
+            predicted_center = None
+            kalman = self._kalmans.get(track.track_id)
+            if kalman is not None:
+                predicted_center = kalman.predict()
+            updated = self._update_handler(track, frame)
+            if updated is not None:
+                track.bbox = updated
+                track.alive = True
+                if kalman is not None:
+                    kalman.correct(*updated.center)
                 continue
-            try:
-                ok, raw_box = handler.update(frame)
-            except cv2.error as exc:
-                LOGGER.warning(
-                    "Echec du tracker %s (id=%s) : %s",
-                    self.tracker_name,
-                    track.track_id,
-                    exc,
-                )
-                track.alive = False
-                continue
-            if not ok:
-                track.alive = False
-                continue
-            height, width = frame.shape[:2]
-            updated = BBox(
-                x=float(raw_box[0]),
-                y=float(raw_box[1]),
-                w=float(raw_box[2]),
-                h=float(raw_box[3]),
-                confidence=track.bbox.confidence,
-                label=track.bbox.label,
-            ).clamp(width, height)
-            if updated.w < self.min_box or updated.h < self.min_box:
-                track.alive = False
-                continue
-            track.bbox = updated
-            track.alive = True
+            track.alive = False
+            if predicted_center is not None:
+                # Le tracker a décroché : la boîte suit la trajectoire prévue.
+                track.bbox = _box_at(track.bbox, predicted_center).clamp(width, height)
+
+    def _update_handler(self, track: Track, frame: np.ndarray) -> BBox | None:
+        """Interroge le tracker OpenCV d'une piste.
+
+        Returns:
+            Nouvelle boîte, ou ``None`` si le tracker a échoué.
+        """
+        handler = self._handlers.get(track.track_id)
+        if handler is None:
+            return None
+        try:
+            ok, raw_box = handler.update(frame)
+        except cv2.error as exc:
+            LOGGER.warning(
+                "Echec du tracker %s (id=%s) : %s",
+                self.tracker_name,
+                track.track_id,
+                exc,
+            )
+            return None
+        if not ok:
+            return None
+        height, width = frame.shape[:2]
+        updated = BBox(
+            x=float(raw_box[0]),
+            y=float(raw_box[1]),
+            w=float(raw_box[2]),
+            h=float(raw_box[3]),
+            confidence=track.bbox.confidence,
+            label=track.bbox.label,
+        ).clamp(width, height)
+        if updated.w < self.min_box or updated.h < self.min_box:
+            return None
+        return updated
+
+    def _similarity_matrix(
+        self, frame: np.ndarray, detections: list[BBox]
+    ) -> np.ndarray | None:
+        """Ressemblance d'apparence entre chaque piste et chaque détection."""
+        if not (self.use_appearance and self.tracks and detections):
+            return None
+        signatures = [self._signature(frame, box) for box in detections]
+        matrix = np.zeros((len(self.tracks), len(detections)), dtype=np.float64)
+        for row, track in enumerate(self.tracks):
+            reference = self._signatures.get(track.track_id)
+            for col, signature in enumerate(signatures):
+                matrix[row, col] = appearance_similarity(reference, signature)
+        return matrix
+
+    def _signature(self, frame: np.ndarray, box: BBox) -> np.ndarray | None:
+        """Signature d'apparence, si l'option est active."""
+        if not (self.use_appearance or self.use_reid):
+            return None
+        return appearance_histogram(frame, box, self.h_bins, self.s_bins)
 
     def _reinit(self, track: Track, detection: BBox, frame: np.ndarray) -> None:
         """Recale une piste existante sur une détection, en gardant son ID."""
@@ -256,6 +519,12 @@ class MultiFaceTracker:
         track.misses = 0
         track.hits += 1
         track.alive = True
+        kalman = self._kalmans.get(track.track_id)
+        if kalman is not None:
+            kalman.correct(*detection.center)
+        # La signature n'est rafraîchie que sur une détection confirmée :
+        # un tracker qui a dérivé sur un autre visage ne la pollue pas.
+        self._signatures[track.track_id] = self._signature(frame, detection)
 
     def _start(self, detection: BBox, frame: np.ndarray, frame_index: int) -> None:
         """Ouvre une nouvelle piste si la boîte est initialisable."""
@@ -267,6 +536,81 @@ class MultiFaceTracker:
         track = Track(track_id=track_id, bbox=detection, hits=1, misses=0)
         track.append_center(frame_index)
         self.tracks.append(track)
+        self._attach_state(track_id, detection, frame)
+
+    def _attach_state(self, track_id: int, detection: BBox, frame: np.ndarray) -> None:
+        """Crée le filtre de Kalman et la signature d'une piste."""
+        if self.use_kalman:
+            cx, cy = detection.center
+            self._kalmans[track_id] = KalmanCenter(
+                cx, cy, self.process_noise, self.measurement_noise
+            )
+        self._signatures[track_id] = self._signature(frame, detection)
+
+    def _revive(self, detection: BBox, frame: np.ndarray, frame_index: int) -> bool:
+        """Rend son ancien identifiant à un visage qui réapparaît.
+
+        Une piste perdue récemment est candidate si son âge, sa distance au
+        nouveau visage et sa ressemblance passent les seuils. La plus
+        ressemblante l'emporte.
+
+        Returns:
+            Vrai si une piste a été ressuscitée.
+        """
+        if not self.use_reid or not self._memory:
+            return False
+        self._expire_memory(frame_index)
+        signature = appearance_histogram(frame, detection, self.h_bins, self.s_bins)
+        if signature is None:
+            return False
+        height, width = frame.shape[:2]
+        diagonal = math.hypot(width, height)
+        best: tuple[float, _Memory] | None = None
+        for entry in self._memory:
+            reference = self._signatures.get(entry.track.track_id)
+            score = appearance_similarity(reference, signature)
+            if score < self.reid_min_similarity:
+                continue
+            last_x, last_y = entry.track.bbox.center
+            new_x, new_y = detection.center
+            if math.hypot(new_x - last_x, new_y - last_y) > self.reid_max_distance * diagonal:
+                continue
+            if best is None or score > best[0]:
+                best = (score, entry)
+        if best is None:
+            return False
+        score, entry = best
+        track = entry.track
+        if not self._init_handler(track.track_id, detection, frame):
+            return False
+        self._memory.remove(entry)
+        if track in self.archived:
+            self.archived.remove(track)
+        if track.track_id in self.removed_ids:
+            self.removed_ids.remove(track.track_id)
+        track.bbox = detection
+        track.misses = 0
+        track.hits += 1
+        track.alive = True
+        track.append_center(frame_index)
+        self.tracks.append(track)
+        self._attach_state(track.track_id, detection, frame)
+        self.revived += 1
+        LOGGER.info(
+            "Piste %s re-identifiee apres %s frames (ressemblance %.2f).",
+            track.track_id,
+            frame_index - entry.lost_at,
+            score,
+        )
+        return True
+
+    def _expire_memory(self, frame_index: int) -> None:
+        """Oublie les pistes perdues depuis trop longtemps."""
+        self._memory = [
+            entry
+            for entry in self._memory
+            if frame_index - entry.lost_at <= self.reid_max_age
+        ]
 
     def _init_handler(self, track_id: int, box: BBox, frame: np.ndarray) -> bool:
         """Crée et initialise le tracker OpenCV d'une piste.
@@ -290,16 +634,6 @@ class MultiFaceTracker:
         self._handlers[track_id] = handler
         return True
 
-    def _drop_lost(self) -> None:
-        """Retire les pistes dont le compteur d'échecs atteint le maximum."""
-        kept: list[Track] = []
-        for track in self.tracks:
-            if track.misses >= self.max_misses:
-                self._forget(track)
-                continue
-            kept.append(track)
-        self.tracks = kept
-
     def _drop_duplicates(
         self, matched_indexes: set[int], free_indexes: list[int]
     ) -> None:
@@ -308,36 +642,83 @@ class MultiFaceTracker:
         Lorsque deux visages se croisent, le tracker d'une piste peut sauter
         sur l'autre visage : deux pistes suivent alors la même cible. Au
         moment d'une ré-détection, une piste restée sans détection et dont
-        l'IoU avec une piste recalée dépasse le seuil est un doublon.
+        l'IoU avec une piste recalée dépasse le seuil est un doublon. Elle
+        part en mémoire : si son vrai visage réapparaît, elle sera
+        ré-identifiée.
         """
         confirmed = [self.tracks[index].bbox for index in matched_indexes]
         duplicates = {
             index
             for index in free_indexes
-            if any(iou(self.tracks[index].bbox, box) >= self.iou_threshold for box in confirmed)
+            if any(
+                iou(self.tracks[index].bbox, box) >= self.iou_threshold
+                for box in confirmed
+            )
         }
         if not duplicates:
             return
         kept: list[Track] = []
         for index, track in enumerate(self.tracks):
             if index in duplicates:
-                LOGGER.info("Piste %s supprimee : doublon d'une autre piste.", track.track_id)
-                self._forget(track)
+                LOGGER.info(
+                    "Piste %s retiree : elle suivait le meme visage qu'une autre piste.",
+                    track.track_id,
+                )
+                self.duplicates_removed += 1
+                self._forget(track, reason=None)
                 continue
             kept.append(track)
         self.tracks = kept
 
-    def _forget(self, track: Track) -> None:
-        """Marque une piste comme perdue et libère son tracker."""
+    def _drop_lost(self) -> None:
+        """Retire les pistes dont le compteur d'échecs atteint le maximum."""
+        kept: list[Track] = []
+        for track in self.tracks:
+            if track.misses >= self.max_misses:
+                self._forget(
+                    track, reason=f"perdue apres {track.misses} echecs consecutifs"
+                )
+                continue
+            kept.append(track)
+        self.tracks = kept
+
+    def _forget(self, track: Track, reason: str | None) -> None:
+        """Retire une piste active et la place en mémoire de ré-identification.
+
+        Args:
+            track: Piste à retirer.
+            reason: Message de journal, ou ``None`` si l'appelant a déjà
+                expliqué la suppression.
+        """
         track.alive = False
         self.removed_ids.append(track.track_id)
         self.archived.append(track)
         self._handlers.pop(track.track_id, None)
-        LOGGER.info("Piste %s perdue apres %s echecs.", track.track_id, track.misses)
+        self._kalmans.pop(track.track_id, None)
+        if self.use_reid:
+            self._memory.append(_Memory(track=track, lost_at=self._frame_index))
+        if reason:
+            LOGGER.info("Piste %s %s.", track.track_id, reason)
 
-    def _record(self, frame_index: int) -> None:
-        """Ajoute le centre courant, sans dupliquer une frame déjà écrite."""
+    def _finish(self, frame_index: int) -> None:
+        """Enregistre les centres et décide si la prochaine frame doit détecter."""
         for track in self.tracks:
             if track.trajectory and track.trajectory[-1][0] == frame_index:
                 continue
             track.append_center(frame_index)
+        self._want_detection = not self.tracks or any(
+            not track.alive for track in self.tracks
+        )
+
+
+def _box_at(box: BBox, center: tuple[float, float]) -> BBox:
+    """Déplace une boîte pour que son centre soit ``center``."""
+    cx, cy = center
+    return BBox(
+        x=cx - box.w / 2.0,
+        y=cy - box.h / 2.0,
+        w=box.w,
+        h=box.h,
+        confidence=box.confidence,
+        label=box.label,
+    )

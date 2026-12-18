@@ -1,4 +1,14 @@
-"""OCR Tesseract : texte brut, mots, lignes, filtre de confiance.
+"""Moteurs OCR : Tesseract (défaut) ou EasyOCR (optionnel).
+
+Les deux moteurs exposent la même méthode ``extract(image, psm)`` qui
+renvoie le texte brut et les lignes reconnues, filtrées par confiance.
+``create_ocr_engine`` choisit le moteur d'après ``ocr.engine``.
+
+- **Tesseract** : rapide, léger, excellent sur un scan propre.
+- **EasyOCR** : réseau de neurones (détection CRAFT + reconnaissance CRNN),
+  plus lent sur CPU mais plus robuste aux photos froissées, inclinées ou mal
+  éclairées. Installation : ``pip install easyocr`` (télécharge PyTorch et
+  ~100 Mo de modèles au premier lancement).
 
 Example:
     >>> from src.ocr import group_words
@@ -14,6 +24,7 @@ Example:
 from __future__ import annotations
 
 import logging
+from typing import Protocol
 
 import numpy as np
 
@@ -92,8 +103,121 @@ def lines_from_text(text: str) -> list[OcrLine]:
     return lines
 
 
+class OcrEngine(Protocol):
+    """Interface commune des moteurs OCR.
+
+    Attributes:
+        wants_preprocessing: Vrai si le moteur lit mieux l'image nettoyée et
+            binarisée (Tesseract). Faux pour un réseau de neurones entraîné
+            sur des photos naturelles (EasyOCR), qui reçoit l'image d'origine.
+    """
+
+    wants_preprocessing: bool
+
+    def extract(
+        self, image: np.ndarray, psm: int | None = None
+    ) -> tuple[str, list[OcrLine]]:
+        """Reconnaît une page et renvoie ``(texte brut, lignes)``."""
+        ...
+
+
+def create_ocr_engine(config: dict) -> OcrEngine:
+    """Crée le moteur OCR demandé par ``ocr.engine``.
+
+    Args:
+        config: Configuration complète.
+
+    Returns:
+        ``TesseractOcr`` ou ``EasyOcr``.
+
+    Raises:
+        ValueError: Si le moteur est inconnu.
+        RuntimeError: Si le moteur demandé n'est pas installé.
+    """
+    name = str(config["ocr"].get("engine", "tesseract")).strip().lower()
+    if name == "tesseract":
+        return TesseractOcr(config)
+    if name == "easyocr":
+        return EasyOcr(config)
+    raise ValueError(f"Moteur OCR inconnu : {name}. Choisir tesseract ou easyocr.")
+
+
+class EasyOcr:
+    """Enveloppe ``easyocr.Reader`` avec la même interface que Tesseract."""
+
+    wants_preprocessing = False
+
+    def __init__(self, config: dict) -> None:
+        """Charge le lecteur EasyOCR (CPU).
+
+        Args:
+            config: Configuration complète (``ocr.easyocr_languages``,
+                ``ocr.min_confidence``).
+
+        Raises:
+            RuntimeError: Si le paquet ``easyocr`` n'est pas installé.
+        """
+        try:
+            import easyocr
+        except ImportError as exc:
+            raise RuntimeError(
+                "EasyOCR n'est pas installe : pip install easyocr "
+                "(ou repassez ocr.engine a tesseract)."
+            ) from exc
+        languages = [str(lang) for lang in config["ocr"].get("easyocr_languages", ["en"])]
+        # Les scores d'EasyOCR sont plus bas que ceux de Tesseract : seuil propre.
+        self.min_confidence = float(
+            config["ocr"].get("easyocr_min_confidence", config["ocr"]["min_confidence"])
+        )
+        self._reader = easyocr.Reader(languages, gpu=False, verbose=False)
+        LOGGER.info("EasyOCR charge (%s).", "+".join(languages))
+
+    def extract(
+        self, image: np.ndarray, psm: int | None = None
+    ) -> tuple[str, list[OcrLine]]:
+        """Reconnaît une page.
+
+        Args:
+            image: Image BGR ou gris.
+            psm: Ignoré (propre à Tesseract), gardé pour l'interface commune.
+
+        Returns:
+            Texte brut et lignes. EasyOCR renvoie des fragments ; ils sont
+            regroupés en lignes par proximité verticale.
+
+        Raises:
+            ValueError: Si l'image est vide.
+        """
+        if image is None or image.size == 0:
+            raise ValueError("Image vide : OCR impossible.")
+        words: list[OcrWord] = []
+        for box, text, score in self._reader.readtext(image):
+            confidence = float(score) * 100.0
+            cleaned = str(text).strip()
+            if not cleaned or confidence < self.min_confidence:
+                continue
+            xs = [int(point[0]) for point in box]
+            ys = [int(point[1]) for point in box]
+            words.append(
+                OcrWord(
+                    text=cleaned,
+                    confidence=confidence,
+                    x=min(xs),
+                    y=min(ys),
+                    w=max(1, max(xs) - min(xs)),
+                    h=max(1, max(ys) - min(ys)),
+                )
+            )
+        tolerance = int(np.median([word.h for word in words]) * 0.5) if words else 8
+        lines = group_words(words, y_tolerance=max(4, tolerance))
+        LOGGER.info("%s lignes EasyOCR conservees.", len(lines))
+        return "\n".join(line.text for line in lines), lines
+
+
 class TesseractOcr:
     """Enveloppe ``pytesseract`` paramétrée par la configuration."""
+
+    wants_preprocessing = True
 
     def __init__(self, config: dict) -> None:
         """Vérifie que Tesseract est installé.
