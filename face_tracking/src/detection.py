@@ -351,6 +351,7 @@ class YuNetFaceDetector(FaceDetector):
                 w=float(face[2]),
                 h=float(face[3]),
                 confidence=float(face[-1]),
+                landmarks=tuple(float(value) for value in face[4:14]),
             ).clamp(width, height)
             for face in faces
         ]
@@ -374,6 +375,26 @@ def ensure_yunet_model(config: dict) -> Path:
         download_file(str(config["paths"]["yunet_model_url"]), destination)
     except OSError as exc:
         raise FileNotFoundError(f"Modele YuNet introuvable : {destination}") from exc
+    return destination
+
+
+def ensure_sface_model(config: dict) -> Path:
+    """Télécharge le modèle d'empreinte de visage SFace s'il est absent.
+
+    Args:
+        config: Configuration complète (``paths.sface_model`` et ``_url``).
+
+    Returns:
+        Chemin local du fichier ONNX.
+
+    Raises:
+        FileNotFoundError: Si le téléchargement échoue.
+    """
+    destination = resolve_path(config["paths"]["sface_model"])
+    try:
+        download_file(str(config["paths"]["sface_model_url"]), destination)
+    except OSError as exc:
+        raise FileNotFoundError(f"Modele SFace introuvable : {destination}") from exc
     return destination
 
 

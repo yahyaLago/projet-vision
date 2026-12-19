@@ -237,3 +237,38 @@ def test_rescue_refuses_a_different_looking_face() -> None:
     blue = _patch_frame((220, 0, 0))
     tracker.step(blue, 1, [BBox(40, 40, 48, 48)])
     assert tracker.ids_created == 2
+
+
+# -- empreinte SFace -----------------------------------------------------------
+
+
+def test_sface_recognizes_a_face_under_other_lighting() -> None:
+    """La couleur change avec l'éclairage, l'empreinte du visage beaucoup moins."""
+    cv2 = pytest.importorskip("cv2")
+    from src.detection import create_detector
+    from src.utils import resolve_path
+
+    config = load_config()
+    sample = resolve_path(config["paths"]["sample_image"])
+    model = resolve_path(config["paths"]["sface_model"])
+    if not sample.is_file() or not model.is_file():
+        pytest.skip("Image d'exemple ou modele SFace absent (python main.py --download-models).")
+    from src.face_embedding import FaceEmbedder
+
+    detector = create_detector("yunet", config)
+    embedder = FaceEmbedder(config)
+    image = cv2.imread(str(sample))
+    # Même visage sous une lumière bleutée et plus sombre.
+    other_light = np.clip(image * np.array([1.3, 0.8, 0.5]) * 0.7, 0, 255).astype(np.uint8)
+    face = max(detector.detect(image), key=lambda box: box.confidence)
+    face_other = max(detector.detect(other_light), key=lambda box: box.confidence)
+    assert face.landmarks is not None and len(face.landmarks) == 10
+
+    sface = embedder.similarity(embedder.embed(image, face), embedder.embed(other_light, face_other))
+    colors = appearance_similarity(
+        appearance_histogram(image, face), appearance_histogram(other_light, face_other)
+    )
+    assert sface is not None and sface > config["tracking"]["reid"]["embedding"]["min_similarity"]
+    assert colors < config["tracking"]["reid"]["min_similarity"]
+    # Un visage sans ses cinq points n'a pas d'empreinte (Haar, SSD).
+    assert embedder.embed(image, BBox(face.x, face.y, face.w, face.h)) is None

@@ -19,7 +19,7 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from src.detection import ensure_dnn_models, ensure_yunet_model
+from src.detection import ensure_dnn_models, ensure_sface_model, ensure_yunet_model
 from src.evaluation import run_evaluation
 from src.inference import run_inference
 from src.utils import load_config, setup_logging
@@ -101,7 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.download_models:
         prototxt, weights = ensure_dnn_models(config)
         yunet = ensure_yunet_model(config)
-        LOGGER.info("Poids prets : %s | %s | %s", prototxt, weights, yunet)
+        sface = ensure_sface_model(config)
+        LOGGER.info("Poids prets : %s | %s | %s | %s", prototxt, weights, yunet, sface)
         return 0
     if args.evaluate:
         outputs = run_evaluation(config)

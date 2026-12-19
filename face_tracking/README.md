@@ -32,6 +32,7 @@ flowchart LR
 | `src/data_loader.py` | Vidéo, webcam, dossier d'images + CSV, CelebA `list_bbox_celeba.txt`, séquence synthétique |
 | `src/preprocessing.py` | Niveaux de gris, `equalizeHist`, CLAHE, figures avant/après |
 | `src/detection.py` | Classe abstraite `FaceDetector`, Haar, SSD, **YuNet**, téléchargement des poids |
+| `src/face_embedding.py` | Empreinte de visage **SFace** pour la ré-identification |
 | `src/diagnostics.py` | Explique les séries d'images sans visage (sombre, surexposé, visage pas assez sûr…) |
 | `src/tracking.py` | `MultiFaceTracker` : KCF/CSRT, **Kalman**, **apparence**, **recalage**, **doublons**, **ré-identification**, **détection adaptative** |
 | `src/inference.py` | Boucle temps réel, **chronométrage par étape**, **comptage des personnes**, CSV, vidéo annotée, tracé |
@@ -44,7 +45,7 @@ Les seuils, périodes et chemins sont dans `config/config.yaml`, commentés.
 Le suivi « naïf » (un tracker par visage, recalé par IoU toutes les N images) casse
 dans un cas précis : **quand deux visages se croisent**. Le tracker de l'un saute sur
 l'autre, deux pistes suivent le même visage, et le visage caché reçoit un nouveau
-numéro quand il réapparaît. Cinq mécanismes, tous réglables dans `config.yaml`
+numéro quand il réapparaît. Plusieurs mécanismes, tous réglables dans `config.yaml`
 (section `tracking`), corrigent cela :
 
 | Mécanisme | Ce qu'il fait | Réglage |
@@ -53,7 +54,8 @@ numéro quand il réapparaît. Cinq mécanismes, tous réglables dans `config.ya
 | **Apparence** | Chaque visage a une signature de couleurs (histogramme teinte × saturation, insensible à la luminosité). Le coût d'association mélange recouvrement (IoU) et ressemblance : quand deux pistes recouvrent la même détection, la bonne couleur départage. | `appearance.enabled`, `weight` (0 = IoU seule) |
 | **Suppression des doublons** | À chaque détection, une piste sans détection qui recouvre une piste confirmée suit le même visage qu'elle : elle est retirée. | `iou_threshold` |
 | **Recalage d'un cadre qui a glissé** | Sur une vraie webcam, KCF dérive parfois (mouvement rapide, visage qui se rapproche) : son cadre ne recouvre plus assez le visage, et la détection ouvrait une **nouvelle** piste, donc un nouveau numéro pour la même personne. Désormais, une piste non associée récupère une détection proche (moins d'une taille de cadre) et ressemblante. Défaut trouvé lors d'un test réel à la webcam (le numéro passait de 1 à 3). | `rescue.enabled`, `rescue.max_distance` |
-| **Ré-identification (ReID)** | Une piste perdue reste en mémoire `max_age` images. Un visage qui (ré)apparaît est comparé à cette mémoire : s'il ressemble assez (`min_similarity`) et n'est pas trop loin (`max_distance`), il **reprend son ancien numéro**. | `reid.enabled`, `max_age`, `min_similarity`, `max_distance` |
+| **Ré-identification (ReID)** | Une piste perdue reste en mémoire. Un visage qui (ré)apparaît est comparé à cette mémoire : s'il ressemble assez et n'est pas trop loin (`max_distance`), il **reprend son ancien numéro**. Chaque refus est expliqué dans le journal (« ressemblance 0.33 < 0.60 »). | `reid.enabled`, `max_age`, `min_similarity`, `max_distance` |
+| **Empreinte du visage (SFace)** | Avec YuNet, la ressemblance n'est plus jugée sur les couleurs mais sur une **empreinte du visage** (réseau SFace d'OpenCV Zoo, 128 nombres calculés sur le visage aligné grâce aux 5 points fournis par YuNet). Elle résiste à l'éclairage, à une tête qui tourne, à un visage coupé par le bord. Seuil 0,363 (publié avec le modèle) ; une piste avec empreinte reste en mémoire 300 images. Avec Haar ou le SSD (pas de points du visage), la couleur reste utilisée. | `reid.embedding.enabled`, `min_similarity`, `max_age`, `refresh_every` |
 | **Détection adaptative** | En plus des N images, la détection est relancée dès qu'un tracker décroche ou qu'aucun visage n'est suivi (au plus toutes les `min_redetect_gap` images). Cela rattrape un visage qui grossit (KCF a une taille fixe) et repère vite un nouveau venu. | `adaptive_redetect`, `min_redetect_gap` |
 
 Sur la séquence de démonstration (deux visages qui se croisent), on passe de
@@ -61,10 +63,36 @@ Sur la séquence de démonstration (deux visages qui se croisent), on passe de
 
 ![Trajectoires](../docs/images/trajectoires.png)
 
-> **Limite de la signature couleur** : deux personnes habillées et éclairées de la
-> même façon ont des histogrammes proches. Le seuil `max_distance` évite alors de
-> rendre un numéro à un visage apparu à l'autre bout de l'image, mais un vrai ReID
-> par réseau de neurones (embedding de visage) serait plus fiable.
+### Sur une vraie webcam : pourquoi SFace
+
+Un test réel à la webcam (deux personnes, ~70 s) a compté **6 personnes**. Les
+trajectoires montraient deux zones distinctes : chaque visage, en revenant, recevait
+un nouveau numéro. Le journal des refus donnait la cause : visage revenu **au même
+endroit** (distance 0,05 à 0,14 de la diagonale), mais ressemblance des couleurs de
+0,33 à 0,54, sous le seuil de 0,6. Sur une vraie caméra, la couleur varie avec la
+lumière, l'angle de la tête et le bord de l'image.
+
+Même session rejouée (la vidéo enregistrée, qui reste sur la machine) :
+
+| Ressemblance utilisée | Personnes comptées | Numéros créés | Ré-identifications |
+| --- | --- | --- | --- |
+| Couleurs (avant) | 6 | 6 | 1 |
+| Empreinte SFace, mémoire 90 images | 3 | 3 | 4 |
+| **Empreinte SFace, mémoire 300 images** | **2** | **2** | **5** |
+
+Les empreintes de la même personne ont donné un cosinus de 0,40 à 0,85 (seuil 0,363),
+et les deux personnes n'ont jamais été confondues. Sur un même visage sous un autre
+éclairage (test `test_sface_recognizes_a_face_under_other_lighting`), SFace donne
+**0,92** quand la couleur tombe à **0,03**.
+
+Coût : ~30 ms par empreinte sur CPU. Elle n'est calculée que sur les images de
+détection, au plus une fois toutes les 30 images par piste (`refresh_every`) : la
+vitesse du banc d'essai est inchangée (YuNet + KCF : 24 images/s).
+
+> **Prudence** : ce résultat vient d'**une** session, qui a aussi servi à trouver le
+> problème. Le seuil SFace (0,363) n'a pas été réglé dessus (c'est celui du modèle),
+> mais la mémoire de 300 images l'a été. Le modèle (~37 Mo) est téléchargé au premier
+> visage, ou par `python main.py --download-models`.
 
 ## Installation
 
@@ -243,8 +271,9 @@ image très différente de celles vues à l'entraînement. Elle est désactivée
 
 ## Limites
 
-- **La signature d'apparence est une couleur moyenne**, pas une identité : deux
-  personnes en tenue similaire peuvent être confondues lors d'une ré-identification.
+- **Sans YuNet, la ré-identification repose sur la couleur**, peu fiable sur une vraie
+  webcam (voir plus haut). Avec YuNet, l'empreinte SFace est bien plus sûre, mais deux
+  jumeaux ou deux visages très flous peuvent encore être confondus.
 - KCF ne gère pas le changement d'échelle ; la détection adaptative rattrape le
   décrochage, mais pas avant que le tracker ait échoué.
 - Le banc synthétique n'est pas YouTube Faces. Il fixe le protocole et donne des
@@ -254,7 +283,9 @@ image très différente de celles vues à l'entraînement. Elle est désactivée
 
 ## Pistes
 
-- Remplacer l'histogramme par un embedding de visage (SFace d'OpenCV Zoo,
-  `cv2.FaceRecognizerSF`) pour une vraie ré-identification.
+- Utiliser aussi l'empreinte SFace dans l'association image par image (aujourd'hui,
+  seulement pour la ré-identification).
+- Mesurer la ré-identification sur plusieurs vraies vidéos, avec des personnes
+  différentes de celles qui ont servi à régler la mémoire.
 - ByteTrack ou OC-SORT (association en deux passes, détections faibles comprises).
 - Une évaluation sur le split complet de YouTube Faces une fois le CSV de boîtes préparé.

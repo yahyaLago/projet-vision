@@ -90,7 +90,10 @@ flowchart LR
    - deux pistes qui suivent le même visage (cas typique après un croisement) :
      la piste en trop est retirée ;
    - un visage qui (ré)apparaît est comparé aux pistes perdues récemment : s'il leur
-     ressemble, il **reprend son ancien numéro** au lieu d'en recevoir un nouveau ;
+     ressemble, il **reprend son ancien numéro** au lieu d'en recevoir un nouveau.
+     Avec YuNet, la ressemblance est jugée par une **empreinte du visage (SFace)**,
+     qui résiste à l'éclairage ; sur un test réel à la webcam, le nombre de personnes
+     comptées est passé de 6 (faux) à 2 (juste) ;
    - une piste dont le cadre a **glissé** à côté du visage (tracker qui dérive sur
      webcam) récupère la détection proche et ressemblante, au lieu qu'un nouveau
      numéro soit créé.
@@ -318,7 +321,7 @@ python main.py --evaluate
 | `--save` | Enregistrer vidéo, CSV et graphiques dans `outputs/` | — |
 | `--max-frames N` | S'arrêter après N images | entier, `0` = pas de limite |
 | `--evaluate` | Banc d'essai comparatif | — |
-| `--download-models` | Télécharger les poids YuNet et SSD | — |
+| `--download-models` | Télécharger les poids YuNet, SFace et SSD | — |
 | `--config` | Autre fichier de configuration | chemin d'un `.yaml` |
 
 Tous les réglages (Kalman, apparence, ré-identification, détection adaptative,
@@ -382,6 +385,7 @@ projet-vision/
 │   │   ├── preprocessing.py     ← correction d'éclairage
 │   │   ├── detection.py         ← détecteurs Haar, DNN et YuNet
 │   │   ├── tracking.py          ← pistes, KCF/CSRT, Kalman, apparence, ré-identification
+│   │   ├── face_embedding.py    ← empreinte de visage SFace (ré-identification)
 │   │   ├── diagnostics.py       ← explique les images sans visage
 │   │   ├── inference.py         ← boucle principale, chronométrage, comptage, exports
 │   │   ├── evaluation.py        ← précision, rappel, F1, IoU, changements d'ID
@@ -464,9 +468,9 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
 ## Limites connues
 
 **Suivi de visages**
-- La ré-identification compare des **couleurs**, pas des identités : deux personnes en
-  tenue et éclairage similaires peuvent être confondues. Un modèle de reconnaissance
-  faciale (SFace) ferait mieux.
+- Avec Haar ou le SSD, la ré-identification compare des **couleurs**, peu fiables sur
+  une vraie webcam. Avec YuNet, l'empreinte SFace est bien plus sûre ; son bon
+  résultat (6 → 2 personnes) vient toutefois d'une seule session réelle.
 - **KCF ne gère pas le changement de taille** : la détection adaptative rattrape un visage
   qui s'approche, mais seulement une fois que le tracker a décroché.
 - La séquence synthétique ne remplace pas une vraie vidéo (profils, coupures, foule).

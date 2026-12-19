@@ -337,6 +337,14 @@ class MultiFaceTracker:
         self.reid_min_similarity = float(reid_cfg.get("min_similarity", 1.0))
         self.reid_max_distance = float(reid_cfg.get("max_distance", 0.0))
 
+        embedding_cfg = reid_cfg.get("embedding", {}) or {}
+        self.use_embedding = self.use_reid and bool(embedding_cfg.get("enabled", False))
+        self.embedding_min_similarity = float(embedding_cfg.get("min_similarity", 0.363))
+        self.embedding_max_age = int(embedding_cfg.get("max_age", self.reid_max_age))
+        self.embedding_refresh = int(embedding_cfg.get("refresh_every", 0))
+        self._config = config
+        self._embedder: Any = None  # créé au premier visage qui a ses 5 points
+
         rescue_cfg = section.get("rescue", {}) or {}
         self.rescue_enabled = bool(rescue_cfg.get("enabled", False))
         self.rescue_distance = float(rescue_cfg.get("max_distance", 1.0))
@@ -350,6 +358,8 @@ class MultiFaceTracker:
         self._handlers: dict[int, Any] = {}
         self._kalmans: dict[int, KalmanCenter] = {}
         self._signatures: dict[int, np.ndarray | None] = {}
+        self._embeddings: dict[int, np.ndarray] = {}
+        self._embedded_at: dict[int, int] = {}
         self._memory: list[_Memory] = []
         self._frame_index = 0
         self._last_detection = -(10**9)
@@ -590,6 +600,7 @@ class MultiFaceTracker:
         # La signature n'est rafraîchie que sur une détection confirmée :
         # un tracker qui a dérivé sur un autre visage ne la pollue pas.
         self._signatures[track.track_id] = self._signature(frame, detection)
+        self._store_embedding(track.track_id, frame, detection)
 
     def _start(self, detection: BBox, frame: np.ndarray, frame_index: int) -> None:
         """Ouvre une nouvelle piste si la boîte est initialisable."""
@@ -611,6 +622,7 @@ class MultiFaceTracker:
                 cx, cy, self.process_noise, self.measurement_noise
             )
         self._signatures[track_id] = self._signature(frame, detection)
+        self._store_embedding(track_id, frame, detection)
 
     def _revive(self, detection: BBox, frame: np.ndarray, frame_index: int) -> bool:
         """Rend son ancien identifiant à un visage qui réapparaît.
@@ -625,26 +637,49 @@ class MultiFaceTracker:
         if not self.use_reid or not self._memory:
             return False
         self._expire_memory(frame_index)
+        if not self._memory:
+            return False
         signature = appearance_histogram(frame, detection, self.h_bins, self.s_bins)
-        if signature is None:
+        embedding = self._embed(frame, detection)
+        if signature is None and embedding is None:
             return False
         height, width = frame.shape[:2]
         diagonal = math.hypot(width, height)
-        best: tuple[float, _Memory] | None = None
+        best: tuple[float, float, _Memory, str] | None = None
+        closest: tuple[float, float, float, int, str] | None = None  # pour expliquer un refus
         for entry in self._memory:
-            reference = self._signatures.get(entry.track.track_id)
-            score = appearance_similarity(reference, signature)
-            if score < self.reid_min_similarity:
-                continue
+            score, threshold, kind = self._identity_score(
+                entry.track.track_id, signature, embedding
+            )
             last_x, last_y = entry.track.bbox.center
             new_x, new_y = detection.center
-            if math.hypot(new_x - last_x, new_y - last_y) > self.reid_max_distance * diagonal:
+            distance = math.hypot(new_x - last_x, new_y - last_y) / diagonal
+            margin = score - threshold
+            if closest is None or margin > closest[0] - closest[1]:
+                closest = (score, threshold, distance, entry.track.track_id, kind)
+            if score < threshold or distance > self.reid_max_distance:
                 continue
-            if best is None or score > best[0]:
-                best = (score, entry)
+            if best is None or margin > best[0] - best[1]:
+                best = (score, threshold, entry, kind)
         if best is None:
+            if closest is not None:
+                score, threshold, distance, track_id, kind = closest
+                reasons = []
+                if score < threshold:
+                    reasons.append(f"ressemblance {score:.2f} < {threshold:.2f}")
+                if distance > self.reid_max_distance:
+                    reasons.append(f"distance {distance:.2f} > {self.reid_max_distance:.2f}")
+                LOGGER.info(
+                    "Re-identification refusee (plus proche : piste %s, %s %.2f, "
+                    "distance %.2f diagonale ; %s) : nouveau numero.",
+                    track_id,
+                    kind,
+                    score,
+                    distance,
+                    " et ".join(reasons) or "aucune raison",
+                )
             return False
-        score, entry = best
+        score, _threshold, entry, kind = best
         track = entry.track
         if not self._init_handler(track.track_id, detection, frame):
             return False
@@ -659,23 +694,92 @@ class MultiFaceTracker:
         track.alive = True
         track.append_center(frame_index)
         self.tracks.append(track)
+        if embedding is not None:
+            # Déjà calculée pour la comparaison : inutile de la refaire.
+            self._embeddings[track.track_id] = embedding
+            self._embedded_at[track.track_id] = frame_index
         self._attach_state(track.track_id, detection, frame)
         self.revived += 1
         LOGGER.info(
-            "Piste %s re-identifiee apres %s frames (ressemblance %.2f).",
+            "Piste %s re-identifiee apres %s frames (%s %.2f).",
             track.track_id,
             frame_index - entry.lost_at,
+            kind,
             score,
         )
         return True
 
+    def _identity_score(
+        self,
+        track_id: int,
+        signature: np.ndarray | None,
+        embedding: np.ndarray | None,
+    ) -> tuple[float, float, str]:
+        """Ressemblance entre une détection et une piste, avec son seuil.
+
+        L'empreinte SFace est utilisée quand la piste et la détection en ont
+        une ; sinon, la signature de couleurs.
+
+        Returns:
+            ``(score, seuil, nom de la mesure)``.
+        """
+        reference = self._embeddings.get(track_id)
+        if embedding is not None and reference is not None and self._embedder is not None:
+            score = self._embedder.similarity(reference, embedding)
+            if score is not None:
+                return score, self.embedding_min_similarity, "empreinte SFace"
+        score = appearance_similarity(self._signatures.get(track_id), signature)
+        return score, self.reid_min_similarity, "couleurs"
+
+    def _embed(self, frame: np.ndarray, detection: BBox) -> np.ndarray | None:
+        """Empreinte SFace d'une détection, si elle est possible."""
+        if not self.use_embedding or detection.landmarks is None:
+            return None
+        if self._embedder is None:
+            try:
+                from src.face_embedding import FaceEmbedder
+
+                self._embedder = FaceEmbedder(self._config)
+            except (RuntimeError, FileNotFoundError, OSError, cv2.error) as exc:
+                LOGGER.warning(
+                    "Empreinte SFace indisponible (%s) : la couleur sert seule.", exc
+                )
+                self.use_embedding = False
+                return None
+        return self._embedder.embed(frame, detection)
+
+    def _store_embedding(self, track_id: int, frame: np.ndarray, detection: BBox) -> None:
+        """Rafraîchit l'empreinte d'une piste sur une détection confirmée.
+
+        Une empreinte coûte ~30 ms sur CPU : elle n'est recalculée qu'une fois
+        toutes les ``reid.embedding.refresh_every`` images par piste.
+        """
+        last = self._embedded_at.get(track_id)
+        if last is not None and self._frame_index - last < self.embedding_refresh:
+            return
+        embedding = self._embed(frame, detection)
+        if embedding is not None:
+            self._embeddings[track_id] = embedding
+            self._embedded_at[track_id] = self._frame_index
+
     def _expire_memory(self, frame_index: int) -> None:
-        """Oublie les pistes perdues depuis trop longtemps."""
+        """Oublie les pistes perdues depuis trop longtemps.
+
+        Une piste qui a une empreinte SFace est gardée plus longtemps
+        (``reid.embedding.max_age``) : l'empreinte reconnaît le visage lui-même,
+        le risque de la donner à quelqu'un d'autre reste faible.
+        """
         self._memory = [
             entry
             for entry in self._memory
-            if frame_index - entry.lost_at <= self.reid_max_age
+            if frame_index - entry.lost_at <= self._max_age(entry.track.track_id)
         ]
+
+    def _max_age(self, track_id: int) -> int:
+        """Durée de mémoire d'une piste perdue, en images."""
+        if self.use_embedding and track_id in self._embeddings:
+            return max(self.reid_max_age, self.embedding_max_age)
+        return self.reid_max_age
 
     def _init_handler(self, track_id: int, box: BBox, frame: np.ndarray) -> bool:
         """Crée et initialise le tracker OpenCV d'une piste.
