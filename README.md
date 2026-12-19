@@ -96,7 +96,12 @@ flowchart LR
      comptées est passé de 6 (faux) à 2 (juste) ;
    - une piste dont le cadre a **glissé** à côté du visage (tracker qui dérive sur
      webcam) récupère la détection proche et ressemblante, au lieu qu'un nouveau
-     numéro soit créé.
+     numéro soit créé ;
+   - un **nouveau visage est « à l'essai »** (affiché « ID ? ») pendant 45 images :
+     une fausse détection ou un visage mal vu ne reçoit pas de numéro ;
+   - le numéro affiché est un **numéro de personne** (1, 2, 3… sans trou). Si une
+     personne revient et que son empreinte ressemble à celle d'une personne partie
+     (jamais vues ensemble), elle **reprend son ancien numéro** (recollage).
 5. **Suivi** : entre deux détections, chaque visage est suivi par un **tracker** OpenCV,
    **KCF** (rapide) ou **CSRT** (précis, ~4× plus lent). Un **filtre de Kalman**
    estime en plus la vitesse de chaque visage : si le tracker perd le visage (caché),
@@ -469,8 +474,9 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
 
 **Suivi de visages**
 - Avec Haar ou le SSD, la ré-identification compare des **couleurs**, peu fiables sur
-  une vraie webcam. Avec YuNet, l'empreinte SFace est bien plus sûre ; son bon
-  résultat (6 → 2 personnes) vient toutefois d'une seule session réelle.
+  une vraie webcam. Avec YuNet, l'empreinte SFace est bien plus sûre : 6 sessions
+  webcam rejouées sur 7 donnent le bon compte (2). Dans la 7e, un visage souvent
+  **coupé par le haut de l'image** a reçu deux numéros : il faut des visages entiers.
 - **KCF ne gère pas le changement de taille** : la détection adaptative rattrape un visage
   qui s'approche, mais seulement une fois que le tracker a décroché.
 - La séquence synthétique ne remplace pas une vraie vidéo (profils, coupures, foule).

@@ -318,7 +318,10 @@ def count_people(tracks: list[Track], min_frames: int = 1) -> int:
     """Compte les personnes distinctes.
 
     Une piste = un identifiant = une personne, à condition d'avoir été vue
-    assez longtemps : une fausse détection isolée ne compte pas.
+    assez longtemps (une fausse détection isolée ne compte pas) et d'avoir
+    été confirmée : une piste encore à l'essai (« ID ? », moins de
+    ``late_window`` images) ou disparue pendant son essai (fragment) ne
+    compte pas.
 
     Args:
         tracks: Pistes actives et archivées (sans doublon d'objet).
@@ -328,9 +331,12 @@ def count_people(tracks: list[Track], min_frames: int = 1) -> int:
         Nombre d'identifiants distincts vus au moins ``min_frames`` frames.
     """
     seen = {
-        track.track_id
+        track.person_id
         for track in tracks
-        if len(track.trajectory) >= max(1, min_frames)
+        if track.person_id is not None
+        and track.confirmed
+        and not track.tentative
+        and len(track.trajectory) >= max(1, min_frames)
     }
     return len(seen)
 
@@ -378,7 +384,7 @@ def _draw(
             )
         cv2.putText(
             canvas,
-            f"ID {track.track_id}",
+            f"ID {track.label}",
             (x_pos, max(16, y_pos - 6)),
             cv2.FONT_HERSHEY_SIMPLEX,
             scale,
@@ -478,7 +484,7 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
-            ["frame", "track_id", "x", "y", "w", "h", "cx", "cy", "confidence"]
+            ["frame", "person_id", "track_id", "x", "y", "w", "h", "cx", "cy", "confidence"]
         )
         for track in tracks:
             centers = {
@@ -491,6 +497,7 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
                 writer.writerow(
                     [
                         frame_index,
+                        "" if track.person_id is None else track.person_id,
                         track.track_id,
                         f"{x_pos:.2f}",
                         f"{y_pos:.2f}",
@@ -508,7 +515,8 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
 def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
     """Écrit une ligne par personne : apparition, disparition, durée.
 
-    Colonnes : ``track_id, first_frame, last_frame, frames_seen, counted``.
+    Colonnes : ``person_id, track_id, first_frame, last_frame, frames_seen, counted``
+    (``person_id`` vide pour un fragment, ``track_id`` = numéro interne).
     ``counted`` vaut 1 si la piste entre dans le comptage des personnes.
 
     Raises:
@@ -518,20 +526,31 @@ def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
-            ["track_id", "first_frame", "last_frame", "frames_seen", "counted"]
+            ["person_id", "track_id", "first_frame", "last_frame", "frames_seen", "counted"]
         )
-        for track in sorted(tracks, key=lambda item: item.track_id):
+        # Les personnes d'abord, dans l'ordre de leur numéro ; puis les
+        # fragments (sans numéro de personne), pour le diagnostic.
+        ordered = sorted(
+            tracks, key=lambda item: (item.person_id is None, item.person_id or 0, item.track_id)
+        )
+        for track in ordered:
             if not track.trajectory:
                 continue
             frames = [point[0] for point in track.trajectory]
             seen = len(track.trajectory)
             writer.writerow(
                 [
+                    "" if track.person_id is None else track.person_id,
                     track.track_id,
                     min(frames),
                     max(frames),
                     seen,
-                    int(seen >= max(1, min_frames)),
+                    int(
+                        track.person_id is not None
+                        and track.confirmed
+                        and not track.tentative
+                        and seen >= max(1, min_frames)
+                    ),
                 ]
             )
     LOGGER.info("Resume par personne : %s", path)
@@ -546,11 +565,11 @@ def _plot_trajectories(path: Path, tracks: list[Track]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     figure, axis = plt.subplots(figsize=(7, 5))
     for track in tracks:
-        if not track.trajectory:
-            continue
+        if not track.trajectory or track.person_id is None:
+            continue  # fragments non tracés
         xs = [point[1] for point in track.trajectory]
         ys = [point[2] for point in track.trajectory]
-        axis.plot(xs, ys, marker="o", markersize=2, label=f"ID {track.track_id}")
+        axis.plot(xs, ys, marker="o", markersize=2, label=f"ID {track.person_id}")
     axis.set_title("Trajectoires des centres")
     axis.set_xlabel("cx (px)")
     axis.set_ylabel("cy (px)")

@@ -56,9 +56,7 @@ def score_frame(
     Raises:
         ValueError: Si le seuil est hors de [0, 1].
     """
-    matches, free_preds, free_gt = associate_tracks(
-        predictions, ground_truth, iou_threshold
-    )
+    matches, free_preds, free_gt = associate_tracks(predictions, ground_truth, iou_threshold)
     tp = len(matches)
     fp = len(free_preds)
     fn = len(free_gt)
@@ -67,9 +65,7 @@ def score_frame(
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     mean = 0.0
     if matches:
-        mean = sum(iou(predictions[i], ground_truth[j]) for i, j in matches) / len(
-            matches
-        )
+        mean = sum(iou(predictions[i], ground_truth[j]) for i, j in matches) / len(matches)
     return {
         "tp": float(tp),
         "fp": float(fp),
@@ -126,7 +122,8 @@ def score_tracking(
 
     Un changement d'ID est compté lorsqu'un même objet de vérité terrain
     (champ ``label``) est associé à un ``label`` de prédiction différent
-    de celui de sa dernière association.
+    de celui de sa dernière association. Une prédiction ``"?"`` (piste à
+    l'essai, sans numéro) compte pour le succès mais pas comme changement.
 
     Args:
         predicted: Boîtes suivies par frame. ``label`` = identifiant de piste.
@@ -148,6 +145,8 @@ def score_tracking(
             hits += 1
             gt_id = gts[gt_index].label
             pred_id = preds[pred_index].label
+            if pred_id == "?":
+                continue  # piste à l'essai : pas encore de numéro affiché
             if gt_id in previous and previous[gt_id] != pred_id:
                 switches += 1
             previous[gt_id] = pred_id
@@ -189,34 +188,26 @@ def run_evaluation(config: dict) -> dict[str, Path]:
                 sequence, config, tracker_name, iou_threshold
             )
         try:
-            row = _evaluate_combo(
-                sequence, config, detector_name, tracker_name, iou_threshold
-            )
+            row = _evaluate_combo(sequence, config, detector_name, tracker_name, iou_threshold)
         except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
-            LOGGER.error(
-                "Combinaison %s+%s ignoree : %s", detector_name, tracker_name, exc
-            )
+            LOGGER.error("Combinaison %s+%s ignoree : %s", detector_name, tracker_name, exc)
             row = _empty_row(detector_name, tracker_name, str(exc))
-        row.update(
-            {
-                f"oracle_{key}": value
-                for key, value in oracle_cache[tracker_name].items()
-            }
-        )
+        row.update({f"oracle_{key}": value for key, value in oracle_cache[tracker_name].items()})
         rows.append(row)
 
     ablation_rows = _ablation(sequence, config, iou_threshold)
     annotated_rows = _evaluate_annotated_dir(config, iou_threshold)
     benchmark_path = output_dir / "benchmark.csv"
+    brighten_path = output_dir / "ablation_brighten.csv"
+    _write_rows(brighten_path, _brighten_ablation(sequence, config, iou_threshold))
     ablation_path = output_dir / "ablation.csv"
     _write_rows(benchmark_path, rows + annotated_rows)
     _write_rows(ablation_path, ablation_rows)
     plots = {
         "benchmark": benchmark_path,
         "ablation": ablation_path,
-        "fps": _bar(
-            output_dir / "fps_combinations.png", rows, "pipeline_fps", "FPS du pipeline"
-        ),
+        "ablation_brighten": brighten_path,
+        "fps": _bar(output_dir / "fps_combinations.png", rows, "pipeline_fps", "FPS du pipeline"),
         "f1": _bar(output_dir / "f1_combinations.png", rows, "f1", "F1 detection"),
         "oracle": _bar(
             output_dir / "oracle_success.png",
@@ -224,9 +215,7 @@ def run_evaluation(config: dict) -> dict[str, Path]:
             "oracle_success_rate",
             "Taux de succes du suivi (detections oracle)",
         ),
-        "ablation_plot": _grouped_ablation(
-            output_dir / "ablation_f1.png", ablation_rows
-        ),
+        "ablation_plot": _grouped_ablation(output_dir / "ablation_f1.png", ablation_rows),
     }
     LOGGER.info("Evaluation terminee : %s", output_dir)
     return plots
@@ -309,9 +298,7 @@ def _oracle_tracking(
         predicted.append(_tracks_as_boxes(active))
         ground_truth.append(item.ground_truth)
     elapsed = max(time.perf_counter() - started, 1e-6)
-    tracking = score_tracking(
-        predicted, ground_truth, iou_threshold, len(tracker.removed_ids)
-    )
+    tracking = score_tracking(predicted, ground_truth, iou_threshold, len(tracker.removed_ids))
     tracking["fps"] = len(sequence) / elapsed
     return tracking
 
@@ -339,10 +326,9 @@ def _ablation(
             local["preprocessing"]["grayscale"] = False
             local["preprocessing"]["clahe"] = False
             local["preprocessing"]["equalize_hist"] = equalize
+            local["preprocessing"]["auto_brighten"] = False  # mesuré à part
             try:
-                score = _detection_only(
-                    darkened, local, str(detector_name), iou_threshold
-                )
+                score = _detection_only(darkened, local, str(detector_name), iou_threshold)
             except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
                 LOGGER.error("Ablation %s ignoree : %s", detector_name, exc)
                 continue
@@ -357,6 +343,55 @@ def _ablation(
                     "detect_ms": score["detect_ms"],
                 }
             )
+    return rows
+
+
+def _brighten_ablation(
+    sequence: list[FrameItem], config: dict, iou_threshold: float
+) -> list[dict[str, float | str]]:
+    """Éclaircissement automatique : utile seulement dans le très sombre ?
+
+    La séquence est assombrie à trois niveaux ; chaque détecteur est mesuré
+    avec et sans ``auto_brighten``.
+    """
+    rows: list[dict[str, float | str]] = []
+    for factor in (0.4, 0.1, 0.04):
+        darkened = [
+            FrameItem(
+                index=item.index,
+                image=(item.image.astype("float32") * factor).astype("uint8"),
+                ground_truth=item.ground_truth,
+                name=item.name,
+            )
+            for item in sequence
+        ]
+        for detector_name in config["evaluation"]["ablation_detectors"]:
+            for brighten in (False, True):
+                local = copy.deepcopy(config)
+                local["preprocessing"].update(
+                    {
+                        "enabled": True,
+                        "grayscale": False,
+                        "clahe": False,
+                        "equalize_hist": False,
+                        "auto_brighten": brighten,
+                    }
+                )
+                try:
+                    score = _detection_only(darkened, local, str(detector_name), iou_threshold)
+                except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+                    LOGGER.error("Ablation %s ignoree : %s", detector_name, exc)
+                    continue
+                rows.append(
+                    {
+                        "luminosite": factor,
+                        "detector": str(detector_name),
+                        "auto_brighten": str(brighten),
+                        "precision": score["precision"],
+                        "recall": score["recall"],
+                        "f1": score["f1"],
+                    }
+                )
     return rows
 
 
@@ -380,19 +415,13 @@ def _detection_only(
     return score
 
 
-def _evaluate_annotated_dir(
-    config: dict, iou_threshold: float
-) -> list[dict[str, float | str]]:
+def _evaluate_annotated_dir(config: dict, iou_threshold: float) -> list[dict[str, float | str]]:
     """Évalue les détecteurs sur un dossier annoté local, s'il existe."""
     directory = resolve_path(config["paths"]["annotated_dir"])
     if not directory.is_dir():
-        LOGGER.info(
-            "Pas de dossier annote (%s) : evaluation synthetique seule.", directory
-        )
+        LOGGER.info("Pas de dossier annote (%s) : evaluation synthetique seule.", directory)
         return []
-    frames = load_image_directory(directory)[
-        : int(config["evaluation"]["max_eval_images"])
-    ]
+    frames = load_image_directory(directory)[: int(config["evaluation"]["max_eval_images"])]
     rows: list[dict[str, float | str]] = []
     for detector_name in config["evaluation"]["ablation_detectors"]:
         try:
@@ -421,7 +450,11 @@ def _evaluate_annotated_dir(
 
 
 def _tracks_as_boxes(tracks: list) -> list[BBox]:
-    """Copie les boîtes de pistes en plaçant l'identifiant dans ``label``."""
+    """Copie les boîtes de pistes en plaçant le numéro affiché dans ``label``.
+
+    C'est le numéro de personne (« ? » pendant l'essai) : un changement d'ID
+    est ce que l'utilisateur voit changer à l'écran.
+    """
     boxes: list[BBox] = []
     for track in tracks:
         boxes.append(
@@ -431,15 +464,13 @@ def _tracks_as_boxes(tracks: list) -> list[BBox]:
                 w=track.bbox.w,
                 h=track.bbox.h,
                 confidence=track.bbox.confidence,
-                label=str(track.track_id),
+                label=track.label,
             )
         )
     return boxes
 
 
-def _empty_row(
-    detector_name: str, tracker_name: str, error: str
-) -> dict[str, float | str]:
+def _empty_row(detector_name: str, tracker_name: str, error: str) -> dict[str, float | str]:
     """Ligne de repli lorsqu'une combinaison ne peut pas être exécutée."""
     return {
         "detector": detector_name,
@@ -486,9 +517,7 @@ def _format(value: float | str | None) -> str:
 def _bar(path: Path, rows: list[dict[str, float | str]], key: str, title: str) -> Path:
     """Histogramme d'une métrique pour les combinaisons détecteur × tracker."""
     labels = [
-        f"{row['detector']}+{row['tracker']}"
-        for row in rows
-        if key in row and row.get("tracker")
+        f"{row['detector']}+{row['tracker']}" for row in rows if key in row and row.get("tracker")
     ]
     values = [float(row[key]) for row in rows if key in row and row.get("tracker")]
     figure, axis = plt.subplots(figsize=(8, 4))

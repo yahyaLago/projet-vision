@@ -215,7 +215,7 @@ def face_tab() -> None:
 
     metric1, metric2, metric3 = st.columns(3)
     metric1.metric("Personnes distinctes", counted)
-    metric2.metric("ID créés", len(people))
+    metric2.metric("Numéros attribués", sum(1 for row in people if row.get("person_id")))
     metric3.metric("Ré-identifications", log.count("re-identifiee"))
 
     left, right = st.columns(2)

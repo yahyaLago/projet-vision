@@ -23,6 +23,9 @@ paths:
   celeba_dir: "data/celeba"
   sample_image: "data/samples/lena.jpg"
   sample_image_url: "https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/lena.jpg"
+  # Deuxième visage public, pour le test de croisement de deux visages différents.
+  second_face_image: "data/samples/messi5.jpg"
+  second_face_image_url: "https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/messi5.jpg"
 
 preprocessing:
   enabled: true
@@ -32,6 +35,17 @@ preprocessing:
   clahe_clip_limit: 2.0
   clahe_tile_grid: 8
   hist_bins: 256
+  # Éclaircit automatiquement une image TRÈS sombre (correction gamma) avant
+  # la détection. Mesuré avec YuNet : visage détecté jusqu'à ~2 % de la
+  # luminosité normale, contre ~5 % sans. Voir outputs/evaluation/ablation_brighten.csv.
+  auto_brighten: true
+  # Seuil bas exprès : à luminosité moyenne 19/255, YuNet marche mieux SANS
+  # correction (rappel 0,92 contre 0,74) ; il ne décroche que vers 6/255.
+  dark_threshold: 12
+  # Correction douce : visée 40/255. Mesuré sur la séquence assombrie à 10 % /
+  # 4 % : YuNet 0,77 -> 0,92 / 0 -> 0,80, Haar 0 -> 0,96 ; une visée de 110
+  # dégradait YuNet (0,47 / 0,25).
+  brighten_target: 40
 
 detection:
   confidence_threshold: 0.5
@@ -65,6 +79,9 @@ tracking:
   # Détection adaptative : en plus des N frames, on redétecte dès qu'un
   # tracker décroche (visage caché, changement de taille) ou qu'aucun visage
   # n'est suivi, avec au moins `min_redetect_gap` frames d'écart.
+  # Largeur maximale de l'image donnée aux trackers KCF/CSRT (copie réduite) ;
+  # la détection garde l'image entière. 0 = pas de réduction.
+  max_track_width: 320
   adaptive_redetect: true
   min_redetect_gap: 3
   # Filtre de Kalman (vitesse constante) : prolonge la trajectoire d'un
@@ -87,6 +104,11 @@ tracking:
     max_age: 90
     min_similarity: 0.6
     max_distance: 0.6   # fraction de la diagonale de l'image
+    # Piste « à l'essai » : un visage qui revient est souvent mal vu à sa
+    # première détection (profil, flou, bord de l'image). Pendant late_window
+    # images, sa nouvelle piste peut encore être rattachée à une piste en
+    # mémoire si une meilleure détection la reconnaît (empreinte SFace).
+    late_window: 45
     # Empreinte du visage (SFace) : bien plus fiable que la couleur sur une vraie
     # webcam (lumière, profil, visage coupé au bord). Utilisée quand le
     # détecteur fournit les 5 points du visage (YuNet) ; sinon, la couleur sert.
@@ -101,6 +123,21 @@ tracking:
       # Une empreinte coûte ~30 ms : recalculée au plus une fois toutes les N
       # images par piste (toujours calculée pour un visage qui réapparaît).
       refresh_every: 30
+      # Galerie : chaque personne garde ses gallery_size dernières empreintes
+      # prises sur de bonnes images (score de détection >= gallery_min_score,
+      # visage non coupé par le bord) ; on compare avec la plus ressemblante.
+      gallery_size: 10
+      gallery_min_score: 0.8
+      # Recollage : une personne confirmée est comparée aux personnes déjà
+      # parties. Si elles ne se sont jamais vues en même temps (au plus
+      # max_overlap images communes) et que leurs galeries se ressemblent
+      # (cosinus >= min_similarity), c'est la même personne : elle reprend son
+      # ancien numéro et les numéros restent consécutifs. Mesuré sur 2 vraies
+      # sessions : même personne 0,47 et 0,71 ; personnes différentes <= 0,35.
+      stitch:
+        enabled: true
+        min_similarity: 0.40
+        max_overlap: 10
   # Recalage d'une piste dont le cadre a glissé (dérive du tracker sur webcam) :
   # une détection libre dont le centre est à moins de max_distance × la taille
   # de la boîte, et d'apparence ressemblante, garde l'ancien numéro.

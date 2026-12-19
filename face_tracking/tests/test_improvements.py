@@ -83,6 +83,9 @@ def _reid_config() -> dict:
     config["tracking"]["redetect_every"] = 1
     config["tracking"]["max_misses"] = 1
     config["tracking"]["reid"]["min_similarity"] = 0.6
+    # Ces tests font vivre une piste une seule image : sans cela, elle serait
+    # écartée comme fragment (voir test_short_lived_track_is_a_fragment).
+    config["tracking"]["reid"]["late_window"] = 0
     return config
 
 
@@ -152,13 +155,34 @@ def test_fixed_period_when_adaptive_is_off() -> None:
 
 
 def test_count_people_ignores_short_tracks() -> None:
-    long_track = Track(track_id=1, bbox=BBox(0, 0, 10, 10))
-    short_track = Track(track_id=2, bbox=BBox(0, 0, 10, 10))
+    long_track = Track(track_id=1, bbox=BBox(0, 0, 10, 10), person_id=1)
+    short_track = Track(track_id=2, bbox=BBox(0, 0, 10, 10), person_id=2)
+    fragment = Track(track_id=3, bbox=BBox(0, 0, 10, 10))  # sans numéro de personne
     for frame in range(6):
         long_track.append_center(frame)
+        fragment.append_center(frame)
     short_track.append_center(0)
-    assert count_people([long_track, short_track], min_frames=5) == 1
-    assert count_people([long_track, short_track], min_frames=1) == 2
+    assert count_people([long_track, short_track, fragment], min_frames=5) == 1
+    assert count_people([long_track, short_track, fragment], min_frames=1) == 2
+
+
+def test_person_numbers_have_no_gaps() -> None:
+    """Les fragments ne consomment pas de numéro : 1, 2… sans trou."""
+    config = load_config()
+    config["tracking"]["reid"]["late_window"] = 3
+    config["tracking"]["redetect_every"] = 1
+    config["tracking"]["max_misses"] = 1
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    empty = np.full_like(red, 30)
+    tracker.step(red, 0, [BBox(40, 40, 48, 48)])  # fragment : disparaît aussitôt
+    tracker.step(empty, 1, [])
+    blue = _patch_frame((220, 0, 0), left=120)
+    for index in range(2, 9):  # une vraie personne, vue assez longtemps
+        tracker.step(blue, index, [BBox(120, 40, 48, 48)])
+    labels = [track.label for track in tracker.tracks]
+    assert labels == ["1"]
+    assert tracker.ids_created == 1
 
 
 # -- YuNet -------------------------------------------------------------------
@@ -272,3 +296,196 @@ def test_sface_recognizes_a_face_under_other_lighting() -> None:
     assert colors < config["tracking"]["reid"]["min_similarity"]
     # Un visage sans ses cinq points n'a pas d'empreinte (Haar, SSD).
     assert embedder.embed(image, BBox(face.x, face.y, face.w, face.h)) is None
+
+
+# -- trackers sur image réduite ------------------------------------------------
+
+
+def test_tracking_on_a_reduced_copy_gives_boxes_in_full_resolution() -> None:
+    """Sur une grande image, le tracker tourne en réduit mais rend des boîtes pleine taille."""
+    config = _reid_config()
+    config["tracking"]["max_track_width"] = 160
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    frame = np.full((480, 640, 3), 30, dtype=np.uint8)
+    patch = _patch_frame((0, 0, 220))[40:88, 40:88]
+    frame[200:296, 300:396] = np.kron(patch, np.ones((2, 2, 1), dtype=np.uint8))
+    face = BBox(300, 200, 96, 96)
+    tracker.step(frame, 0, [face])
+    tracker.step(frame, 1, None)  # propagation par le tracker seul
+    box = tracker.tracks[0].bbox
+    assert tracker._scale == pytest.approx(0.25)
+    assert abs(box.x - 300) < 12 and abs(box.y - 200) < 12
+    assert 70 < box.w < 120 and 70 < box.h < 120
+
+
+# -- image sombre ---------------------------------------------------------------
+
+
+def test_dark_frame_is_brightened_and_normal_frame_untouched() -> None:
+    from src.preprocessing import Preprocessor
+
+    config = load_config()
+    config["preprocessing"]["auto_brighten"] = True
+    preprocessor = Preprocessor(config)
+    normal = _patch_frame((0, 0, 220))
+    normal[:] = np.clip(normal.astype(np.int16) + 80, 0, 255).astype(np.uint8)
+    assert np.array_equal(preprocessor.apply(normal), normal)
+    dark = (normal * 0.05).astype(np.uint8)
+    brightened = preprocessor.apply(dark)
+    assert brightened.mean() > 4 * dark.mean()
+
+
+def test_yunet_finds_a_very_dark_face_once_brightened() -> None:
+    cv2 = pytest.importorskip("cv2")
+    from src.detection import create_detector
+    from src.preprocessing import Preprocessor
+    from src.utils import resolve_path
+
+    config = load_config()
+    sample = resolve_path(config["paths"]["sample_image"])
+    if not sample.is_file():
+        pytest.skip("Image d'exemple absente.")
+    try:
+        detector = create_detector("yunet", config)
+    except (FileNotFoundError, OSError) as exc:
+        pytest.skip(f"Modele YuNet indisponible : {exc}")
+    dark = (cv2.imread(str(sample)) * 0.03).astype(np.uint8)
+    assert detector.detect(dark) == []
+    config["preprocessing"]["auto_brighten"] = True
+    assert len(detector.detect(Preprocessor(config).apply(dark))) == 1
+
+
+# -- croisement de deux visages différents -------------------------------------
+
+
+@pytest.mark.parametrize("turn_back", [False, True])
+def test_two_different_faces_crossing_keep_their_ids(turn_back: bool) -> None:
+    """Deux vrais visages se croisent (et repartent) : aucun échange de numéro."""
+    cv2 = pytest.importorskip("cv2")
+    from src.crossing import count_swaps, crop_face, make_crossing
+    from src.detection import create_detector
+    from src.utils import resolve_path
+
+    config = load_config()
+    samples = resolve_path(config["paths"]["sample_image"]).parent
+    paths = [samples / "lena.jpg", samples / "messi5.jpg"]
+    if not all(path.is_file() for path in paths):
+        pytest.skip("Images publiques absentes (lena.jpg, messi5.jpg d'OpenCV).")
+    try:
+        detector = create_detector("yunet", config)
+    except (FileNotFoundError, OSError) as exc:
+        pytest.skip(f"Modele YuNet indisponible : {exc}")
+    faces = []
+    for path in paths:
+        image = cv2.imread(str(path))
+        faces.append(crop_face(image, max(detector.detect(image), key=lambda box: box.confidence)))
+    frames, truth = make_crossing(faces[0], faces[1], frames=100, turn_back=turn_back)
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    for index, frame in enumerate(frames):
+        detections = detector.detect(frame) if tracker.should_detect(index) else None
+        tracker.step(frame, index, detections)
+    report = count_swaps(list(tracker.archived) + list(tracker.tracks), truth)
+    assert report["swaps"] == 0
+    assert len(report["ids_per_face"]["A"]) == 1
+    assert len(report["ids_per_face"]["B"]) == 1
+
+
+
+# -- pistes à l'essai et fragments ---------------------------------------------
+
+
+def test_short_lived_track_is_a_fragment_and_not_counted() -> None:
+    """Une piste disparue pendant son essai n'est ni comptée ni gardée en mémoire."""
+    config = _reid_config()
+    config["tracking"]["reid"]["late_window"] = 10
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    tracker.step(red, 0, [BBox(40, 40, 48, 48)])
+    assert tracker.tracks[0].tentative  # affiché « ID ? »
+    tracker.step(np.full_like(red, 30), 1, [])  # disparaît aussitôt
+    assert tracker.tracks == []
+    assert tracker.archived[0].confirmed is False
+    assert tracker.ids_created == 0
+    assert count_people(tracker.archived, 1) == 0
+
+
+def test_track_that_survives_its_trial_is_confirmed() -> None:
+    config = _reid_config()
+    config["tracking"]["reid"]["late_window"] = 3
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    for index in range(6):
+        tracker.step(red, index, [BBox(40, 40, 48, 48)])
+    track = tracker.tracks[0]
+    assert not track.tentative and track.confirmed
+    assert count_people(tracker.tracks, 1) == 1
+
+
+def test_track_still_on_trial_is_not_counted_yet() -> None:
+    config = _reid_config()
+    config["tracking"]["reid"]["late_window"] = 10
+    tracker = MultiFaceTracker(config, tracker_name="kcf")
+    red = _patch_frame((0, 0, 220))
+    for index in range(3):
+        tracker.step(red, index, [BBox(40, 40, 48, 48)])
+    assert tracker.tracks[0].tentative
+    assert count_people(tracker.tracks, 1) == 0
+
+
+# -- Recollage des personnes -------------------------------------------------
+
+
+class _DotEmbedder:
+    """Faux modèle d'empreinte : cosinus = produit scalaire."""
+
+    def similarity(self, a: np.ndarray, b: np.ndarray) -> float:
+        return float(np.dot(a, b))
+
+
+def _piece(track_id: int, person: int, frames: range) -> Track:
+    track = Track(track_id=track_id, bbox=BBox(0, 0, 10, 10), person_id=person)
+    for frame in frames:
+        track.append_center(frame)
+    return track
+
+
+def _stitch_tracker() -> MultiFaceTracker:
+    tracker = MultiFaceTracker(load_config(), tracker_name="kcf")
+    tracker._embedder = _DotEmbedder()
+    tracker.stitch_enabled = True
+    return tracker
+
+
+def test_stitch_gives_back_the_old_number_without_gaps() -> None:
+    """La personne 2 qui revient (numéro 3) reprend le 2 ; la 4 devient 3."""
+    face_a, face_b, face_c = np.eye(3)
+    tracker = _stitch_tracker()
+    tracker.archived = [_piece(1, 2, range(0, 50))]  # personne 2, partie
+    tracker.tracks = [
+        _piece(2, 1, range(0, 200)),  # personne 1, toujours là
+        _piece(3, 3, range(100, 200)),  # la personne 2 revient : numéro 3
+        _piece(4, 4, range(150, 200)),  # une autre personne
+    ]
+    tracker._embeddings = {1: [face_b], 2: [face_a], 3: [face_b], 4: [face_c]}
+    tracker._next_person = 5
+    tracker._stitch(3)
+    assert {t.track_id: t.person_id for t in [*tracker.tracks, *tracker.archived]} == {
+        1: 2,
+        2: 1,
+        3: 2,
+        4: 3,
+    }
+    assert tracker.ids_created == 3
+
+
+def test_stitch_never_joins_people_seen_together() -> None:
+    """Même empreinte, mais visibles en même temps : deux personnes."""
+    face = np.array([1.0, 0.0])
+    tracker = _stitch_tracker()
+    tracker.archived = [_piece(1, 1, range(0, 100))]
+    tracker.tracks = [_piece(2, 2, range(50, 150))]
+    tracker._embeddings = {1: [face], 2: [face]}
+    tracker._next_person = 3
+    tracker._stitch(2)
+    assert tracker.tracks[0].person_id == 2
+    assert tracker.ids_created == 2

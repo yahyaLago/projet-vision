@@ -291,6 +291,12 @@ class _Memory:
 
     track: Track
     lost_at: int
+    # Retirée comme doublon : pendant ses dernières images, elle suivait le
+    # visage d'une autre piste, pas le sien.
+    duplicate: bool = False
+    # Dernière image où une DÉTECTION a confirmé la piste. Le tracker KCF ne
+    # compte pas : il peut « réussir » en ayant glissé sur le décor.
+    last_seen: int = -1
 
 
 class MultiFaceTracker:
@@ -342,8 +348,26 @@ class MultiFaceTracker:
         self.embedding_min_similarity = float(embedding_cfg.get("min_similarity", 0.363))
         self.embedding_max_age = int(embedding_cfg.get("max_age", self.reid_max_age))
         self.embedding_refresh = int(embedding_cfg.get("refresh_every", 0))
+        self.gallery_size = max(1, int(embedding_cfg.get("gallery_size", 1)))
+        self.gallery_min_score = float(embedding_cfg.get("gallery_min_score", 0.0))
+        stitch_cfg = embedding_cfg.get("stitch", {}) or {}
+        self.stitch_enabled = bool(stitch_cfg.get("enabled", False))
+        self.stitch_similarity = float(stitch_cfg.get("min_similarity", 0.40))
+        self.stitch_max_overlap = int(stitch_cfg.get("max_overlap", 10))
+        # Piste « à l'essai » : une piste créée alors que des visages sont en
+        # mémoire peut encore être rattachée à l'un d'eux pendant late_window
+        # images, si une détection de meilleure qualité le reconnaît.
+        self.late_window = int(reid_cfg.get("late_window", 0)) if self.use_reid else 0
         self._config = config
         self._embedder: Any = None  # créé au premier visage qui a ses 5 points
+
+        # Les trackers tournent sur une copie réduite de l'image : le coût de
+        # KCF/CSRT croît avec la taille du visage (75 ms par image mesurés sur
+        # une webcam 640x480). 0 = pleine résolution.
+        self.max_track_width = int(section.get("max_track_width", 0))
+        self._scale = 1.0
+        self._small: np.ndarray | None = None
+        self._small_source: np.ndarray | None = None
 
         rescue_cfg = section.get("rescue", {}) or {}
         self.rescue_enabled = bool(rescue_cfg.get("enabled", False))
@@ -358,8 +382,19 @@ class MultiFaceTracker:
         self._handlers: dict[int, Any] = {}
         self._kalmans: dict[int, KalmanCenter] = {}
         self._signatures: dict[int, np.ndarray | None] = {}
-        self._embeddings: dict[int, np.ndarray] = {}
+        # Galerie d'empreintes par piste (plusieurs angles, bonnes images).
+        self._embeddings: dict[int, list[np.ndarray]] = {}
         self._embedded_at: dict[int, int] = {}
+        self._tentative: dict[int, int] = {}  # piste à l'essai -> image de création
+        # Pistes nées alors qu'un visage était en mémoire : elles peuvent être
+        # rattachées à ce visage pendant toute leur vie, si l'empreinte le
+        # reconnaît (piste -> image de création).
+        self._mergeable: dict[int, int] = {}
+        self._last_seen: dict[int, int] = {}
+        self._frame_size: tuple[int, int] | None = None
+        self.merged = 0
+        self.stitched = 0  # personnes réunies par recollage (voir _stitch)
+        self._next_person = 1
         self._memory: list[_Memory] = []
         self._frame_index = 0
         self._last_detection = -(10**9)
@@ -367,8 +402,19 @@ class MultiFaceTracker:
 
     @property
     def ids_created(self) -> int:
-        """Nombre d'identifiants distincts attribués depuis le début."""
-        return self._next_id - 1
+        """Nombre de numéros de personne attribués (1, 2, 3… sans trou).
+
+        Un fragment ou une piste encore à l'essai n'a pas de numéro.
+        """
+        return self._next_person - 1
+
+    def _confirm(self, track: Track) -> None:
+        """Donne son numéro de personne à une piste confirmée."""
+        track.tentative = False
+        track.confirmed = True
+        if track.person_id is None:
+            track.person_id = self._next_person
+            self._next_person += 1
 
     def should_detect(self, frame_index: int) -> bool:
         """Indique si cette frame doit déclencher une détection.
@@ -414,6 +460,8 @@ class MultiFaceTracker:
         if frame is None or frame.size == 0:
             raise ValueError("Frame vide : suivi impossible.")
         self._frame_index = frame_index
+        self._frame_size = (frame.shape[1], frame.shape[0])
+        self._prepare_small(frame)
 
         self._predict(frame)
         if detections is None:
@@ -441,6 +489,8 @@ class MultiFaceTracker:
         matched_track_indexes = {track_index for track_index, _det in matches}
         for track_index, det_index in matches:
             self._reinit(self.tracks[track_index], detections[det_index], frame)
+        for track_index in sorted(matched_track_indexes):
+            self._late_revive(track_index, frame_index)
         for track_index in free_tracks:
             self.tracks[track_index].misses += 1
         self._drop_duplicates(matched_track_indexes, free_tracks)
@@ -484,7 +534,7 @@ class MultiFaceTracker:
         if handler is None:
             return None
         try:
-            ok, raw_box = handler.update(frame)
+            ok, raw_box = handler.update(self._tracker_view(frame))
         except cv2.error as exc:
             LOGGER.warning(
                 "Echec du tracker %s (id=%s) : %s",
@@ -497,10 +547,10 @@ class MultiFaceTracker:
             return None
         height, width = frame.shape[:2]
         updated = BBox(
-            x=float(raw_box[0]),
-            y=float(raw_box[1]),
-            w=float(raw_box[2]),
-            h=float(raw_box[3]),
+            x=float(raw_box[0]) / self._scale,
+            y=float(raw_box[1]) / self._scale,
+            w=float(raw_box[2]) / self._scale,
+            h=float(raw_box[3]) / self._scale,
             confidence=track.bbox.confidence,
             label=track.bbox.label,
         ).clamp(width, height)
@@ -533,10 +583,10 @@ class MultiFaceTracker:
         signatures = {
             index: self._signature(frame, detections[index]) for index in free_dets
         }
+        embeddings: dict[int, np.ndarray | None] = {}
         candidates: list[tuple[float, int, int]] = []
         for track_index in free_tracks:
             track = self.tracks[track_index]
-            reference = self._signatures.get(track.track_id)
             size = max(track.bbox.w, track.bbox.h, 1.0)
             for det_index in free_dets:
                 detection = detections[det_index]
@@ -546,10 +596,16 @@ class MultiFaceTracker:
                 )
                 if distance > self.rescue_distance * size:
                     continue
-                score = appearance_similarity(reference, signatures[det_index])
-                if self.use_appearance and score < self.reid_min_similarity:
+                # Empreinte SFace si la piste en a une (calculée seulement pour
+                # les détections proches), sinon la couleur.
+                if det_index not in embeddings and self._embeddings.get(track.track_id):
+                    embeddings[det_index] = self._embed(frame, detection)
+                score, threshold, _kind = self._identity_score(
+                    track.track_id, signatures[det_index], embeddings.get(det_index)
+                )
+                if (self.use_appearance or self.use_embedding) and score < threshold:
                     continue
-                candidates.append((score - distance / size, track_index, det_index))
+                candidates.append((score - threshold - distance / size, track_index, det_index))
         rescued: list[tuple[int, int]] = []
         used_tracks: set[int] = set()
         used_dets: set[int] = set()
@@ -577,7 +633,29 @@ class MultiFaceTracker:
             reference = self._signatures.get(track.track_id)
             for col, signature in enumerate(signatures):
                 matrix[row, col] = appearance_similarity(reference, signature)
+        if self.use_embedding and self._crossing(detections):
+            # Croisement : plusieurs pistes recouvrent la même détection. La
+            # position ne départage plus ; l'empreinte du visage, si.
+            embeddings = [self._embed(frame, box) for box in detections]
+            for row, track in enumerate(self.tracks):
+                gallery = self._embeddings.get(track.track_id)
+                if not gallery or self._embedder is None:
+                    continue
+                for col, embedding in enumerate(embeddings):
+                    score = self._gallery_similarity(gallery, [embedding])
+                    if score is not None:
+                        matrix[row, col] = max(0.0, score)
         return matrix
+
+    def _crossing(self, detections: list[BBox]) -> bool:
+        """Vrai si une détection recouvre au moins deux pistes (croisement)."""
+        if len(self.tracks) < 2:
+            return False
+        for detection in detections:
+            overlapping = sum(iou(track.bbox, detection) > 0.05 for track in self.tracks)
+            if overlapping >= 2:
+                return True
+        return False
 
     def _signature(self, frame: np.ndarray, box: BBox) -> np.ndarray | None:
         """Signature d'apparence, si l'option est active."""
@@ -594,6 +672,7 @@ class MultiFaceTracker:
         track.misses = 0
         track.hits += 1
         track.alive = True
+        self._last_seen[track.track_id] = self._frame_index
         kalman = self._kalmans.get(track.track_id)
         if kalman is not None:
             kalman.correct(*detection.center)
@@ -612,6 +691,16 @@ class MultiFaceTracker:
         track = Track(track_id=track_id, bbox=detection, hits=1, misses=0)
         track.append_center(frame_index)
         self.tracks.append(track)
+        self._last_seen[track_id] = frame_index
+        if self.late_window > 0:
+            # Toute nouvelle piste est à l'essai : si elle disparaît avant
+            # late_window images, c'est un fragment (mauvaise détection), pas
+            # une personne.
+            self._tentative[track_id] = frame_index
+            track.tentative = True
+            self._mergeable[track_id] = frame_index
+        else:
+            self._confirm(track)
         self._attach_state(track_id, detection, frame)
 
     def _attach_state(self, track_id: int, detection: BBox, frame: np.ndarray) -> None:
@@ -659,14 +748,18 @@ class MultiFaceTracker:
                 closest = (score, threshold, distance, entry.track.track_id, kind)
             if score < threshold or distance > self.reid_max_distance:
                 continue
-            if best is None or margin > best[0] - best[1]:
+            # Une personne confirmée passe avant un fragment.
+            margin += 0.0 if entry.track.confirmed else -1.0
+            if best is None or margin > best[0] - best[1] + (
+                0.0 if best[2].track.confirmed else -1.0
+            ):
                 best = (score, threshold, entry, kind)
         if best is None:
             if closest is not None:
                 score, threshold, distance, track_id, kind = closest
                 reasons = []
                 if score < threshold:
-                    reasons.append(f"ressemblance {score:.2f} < {threshold:.2f}")
+                    reasons.append(f"ressemblance {score:.3f} < {threshold:.3f}")
                 if distance > self.reid_max_distance:
                     reasons.append(f"distance {distance:.2f} > {self.reid_max_distance:.2f}")
                 LOGGER.info(
@@ -683,6 +776,11 @@ class MultiFaceTracker:
         track = entry.track
         if not self._init_handler(track.track_id, detection, frame):
             return False
+        if not track.confirmed and self.late_window > 0:
+            # Un fragment qui revient : nouvel essai pour devenir une personne.
+            track.confirmed = True
+            track.tentative = True
+            self._tentative[track.track_id] = frame_index
         self._memory.remove(entry)
         if track in self.archived:
             self.archived.remove(track)
@@ -692,11 +790,12 @@ class MultiFaceTracker:
         track.misses = 0
         track.hits += 1
         track.alive = True
+        self._last_seen[track.track_id] = frame_index
         track.append_center(frame_index)
         self.tracks.append(track)
         if embedding is not None:
             # Déjà calculée pour la comparaison : inutile de la refaire.
-            self._embeddings[track.track_id] = embedding
+            self._add_embedding(track.track_id, embedding, detection)
             self._embedded_at[track.track_id] = frame_index
         self._attach_state(track.track_id, detection, frame)
         self.revived += 1
@@ -708,6 +807,96 @@ class MultiFaceTracker:
             score,
         )
         return True
+
+    def _late_revive(self, track_index: int, frame_index: int) -> None:
+        """Rattache une piste à l'essai à une ancienne piste qui la reconnaît.
+
+        La première détection d'un visage qui revient est souvent mauvaise
+        (de profil, flou, coupé par le bord) : son empreinte ne ressemble pas
+        assez à celle en mémoire, et un nouveau numéro est créé. Mesuré sur
+        une vraie webcam : cosinus SFace de 0,21 à 0,32 au retour, alors que
+        le visage était revenu au même endroit. Une piste née alors qu'un
+        visage était en mémoire est donc comparée à nouveau à chaque
+        empreinte rafraîchie (à chaque détection pendant son essai, puis
+        toutes les ``refresh_every`` images) ; si l'une la reconnaît, la piste
+        reprend l'ancien numéro et son historique est fusionné. Garde-fou :
+        l'ancienne piste doit avoir disparu **avant** la naissance de la
+        nouvelle (deux pistes simultanées sont deux personnes).
+        """
+        track = self.tracks[track_index]
+        born = self._mergeable.get(track.track_id)
+        if born is None or not self._memory:
+            return
+        self._expire_memory(frame_index)
+        signature = self._signatures.get(track.track_id)
+        embedding = self._embeddings.get(track.track_id)
+        diagonal = math.hypot(*self._frame_size) if self._frame_size else 1.0
+        best: tuple[float, _Memory, str, float] | None = None
+        for entry in self._memory:
+            if entry.last_seen >= born and not entry.duplicate:
+                # Les deux pistes ont vu chacune un visage en même temps :
+                # deux personnes. Une ancienne piste qui ne voyait plus rien
+                # (cachée, seul Kalman la prolongeait) ou qui suivait un
+                # autre visage (doublon) ne compte pas.
+                continue
+            score, threshold, kind = self._identity_score(
+                entry.track.track_id, signature, embedding
+            )
+            if score < threshold:
+                continue  # même seuil que la ré-identification ordinaire
+            last_x, last_y = entry.track.bbox.center
+            new_x, new_y = track.bbox.center
+            if math.hypot(new_x - last_x, new_y - last_y) / diagonal > self.reid_max_distance:
+                continue
+            margin = score - threshold + (0.0 if entry.track.confirmed else -1.0)
+            if best is None or margin > best[3]:
+                best = (score, entry, kind, margin)
+        if best is None:
+            return
+        score, entry, kind, _margin = best
+        old = entry.track
+        self._memory.remove(entry)
+        if old in self.archived:
+            self.archived.remove(old)
+        if old.track_id in self.removed_ids:
+            self.removed_ids.remove(old.track_id)
+        old.trajectory.extend(track.trajectory)
+        old.observations.extend(track.observations)
+        old.bbox = track.bbox
+        old.hits += track.hits
+        old.misses = 0
+        old.alive = track.alive
+        # Rattachée à une personne confirmée : plus d'essai. Rattachée à un
+        # fragment : l'essai continue, depuis la naissance de la jeune piste.
+        young_trial = self._tentative.get(track.track_id)
+        if old.person_id is not None or young_trial is None:
+            self._confirm(old)
+        else:
+            old.tentative = True
+            self._tentative[old.track_id] = young_trial
+            old.confirmed = True
+        for store in (self._handlers, self._kalmans, self._signatures):
+            if track.track_id in store:
+                store[old.track_id] = store.pop(track.track_id)
+        # Les deux galeries d'empreintes sont réunies (les plus récentes d'abord gardées).
+        merged = self._embeddings.get(old.track_id, []) + self._embeddings.pop(track.track_id, [])
+        if merged:
+            self._embeddings[old.track_id] = merged[-self.gallery_size :]
+        self._embedded_at[old.track_id] = frame_index
+        self._embedded_at.pop(track.track_id, None)
+        self._tentative.pop(track.track_id, None)
+        self._mergeable.pop(track.track_id, None)
+        self.tracks[track_index] = old
+        self.merged += 1
+        self.revived += 1
+        LOGGER.info(
+            "Piste %s rattachee a la piste %s, %s images apres sa creation (%s %.2f).",
+            track.track_id,
+            old.track_id,
+            frame_index - born,
+            kind,
+            score,
+        )
 
     def _identity_score(
         self,
@@ -723,9 +912,10 @@ class MultiFaceTracker:
         Returns:
             ``(score, seuil, nom de la mesure)``.
         """
-        reference = self._embeddings.get(track_id)
-        if embedding is not None and reference is not None and self._embedder is not None:
-            score = self._embedder.similarity(reference, embedding)
+        gallery = self._embeddings.get(track_id)
+        queries = embedding if isinstance(embedding, list) else [embedding]
+        if gallery and self._embedder is not None:
+            score = self._gallery_similarity(gallery, queries)
             if score is not None:
                 return score, self.embedding_min_similarity, "empreinte SFace"
         score = appearance_similarity(self._signatures.get(track_id), signature)
@@ -755,12 +945,126 @@ class MultiFaceTracker:
         toutes les ``reid.embedding.refresh_every`` images par piste.
         """
         last = self._embedded_at.get(track_id)
-        if last is not None and self._frame_index - last < self.embedding_refresh:
+        tentative = track_id in self._tentative
+        if not tentative and last is not None and self._frame_index - last < self.embedding_refresh:
             return
         embedding = self._embed(frame, detection)
         if embedding is not None:
-            self._embeddings[track_id] = embedding
+            self._add_embedding(track_id, embedding, detection)
             self._embedded_at[track_id] = self._frame_index
+            self._stitch(track_id)
+
+    def _add_embedding(self, track_id: int, embedding: np.ndarray, detection: BBox) -> None:
+        """Ajoute une empreinte à la galerie d'une piste, si l'image est bonne.
+
+        Une seule empreinte de référence ne suffit pas : prise sur une
+        mauvaise image (profil, flou), elle fait échouer toutes les
+        comparaisons suivantes. La galerie garde les ``gallery_size``
+        dernières empreintes de **bonnes** images (détection sûre, visage non
+        coupé par le bord) ; une piste sans galerie accepte la première venue.
+        """
+        gallery = self._embeddings.setdefault(track_id, [])
+        if gallery and not self._good_view(detection):
+            return
+        gallery.append(embedding)
+        del gallery[: -self.gallery_size]
+
+    def _stitch(self, track_id: int) -> None:
+        """Redonne son ancien numéro à une personne qui revient.
+
+        La ré-identification ordinaire ne compare un visage qui revient qu'à
+        sa première détection et pendant son essai ; une personne mal vue à ce
+        moment reçoit un nouveau numéro. Ici, chaque fois que la galerie d'une
+        personne confirmée s'enrichit, elle est comparée à toutes les autres
+        personnes. Deux numéros sont réunis si :
+
+        * leurs morceaux ne se sont jamais vus en même temps (au plus
+          ``stitch.max_overlap`` images communes : deux visages simultanés
+          sont deux personnes) ;
+        * leurs galeries se ressemblent (cosinus >= ``stitch.min_similarity``).
+
+        Le plus petit numéro est gardé, puis le dernier numéro attribué
+        prend la place libérée : les numéros restent 1, 2, 3… sans trou.
+        """
+        if not self.stitch_enabled or self._embedder is None:
+            return
+        track = next((t for t in self.tracks if t.track_id == track_id), None)
+        if track is None or track.person_id is None:
+            return
+        pieces: dict[int, list[Track]] = {}
+        for piece in [*self.tracks, *self.archived]:
+            if piece.person_id is not None:
+                pieces.setdefault(piece.person_id, []).append(piece)
+        mine = pieces.get(track.person_id, [])
+        my_frames = {frame for piece in mine for frame, *_ in piece.trajectory}
+        my_gallery = [e for piece in mine for e in self._embeddings.get(piece.track_id, [])]
+        best: tuple[float, int] | None = None
+        for person, others in pieces.items():
+            if person == track.person_id or any(piece in self.tracks for piece in others):
+                continue  # encore à l'écran en même temps : une autre personne
+            frames = {frame for piece in others for frame, *_ in piece.trajectory}
+            if len(frames & my_frames) > self.stitch_max_overlap:
+                continue
+            gallery = [e for piece in others for e in self._embeddings.get(piece.track_id, [])]
+            if not gallery:
+                continue
+            score = self._gallery_similarity(gallery, my_gallery)
+            if score is not None and score >= self.stitch_similarity:
+                if best is None or score > best[0]:
+                    best = (score, person)
+        if best is None:
+            return
+        score, person = best
+        keep, drop = sorted((person, track.person_id))
+        LOGGER.info(
+            "Personne %s reconnue : c'est la personne %s (empreinte %.3f).",
+            drop,
+            keep,
+            score,
+        )
+        self._renumber(drop, keep)
+        last = self._next_person - 1
+        if drop != last:
+            self._renumber(last, drop)
+            LOGGER.info("Personne %s renumerotee %s (numeros sans trou).", last, drop)
+        self._next_person -= 1
+        self.stitched += 1
+
+    def _renumber(self, old: int, new: int) -> None:
+        """Change le numéro de personne de tous les morceaux d'une personne."""
+        for piece in [*self.tracks, *self.archived]:
+            if piece.person_id == old:
+                piece.person_id = new
+
+    def _good_view(self, detection: BBox) -> bool:
+        """Vrai si la détection est sûre et que le visage n'est pas coupé."""
+        if detection.confidence < self.gallery_min_score:
+            return False
+        if self._frame_size is None:
+            return True
+        width, height = self._frame_size
+        border = 2.0
+        return (
+            detection.x > border
+            and detection.y > border
+            and detection.x + detection.w < width - border
+            and detection.y + detection.h < height - border
+        )
+
+    def _gallery_similarity(
+        self, gallery: list[np.ndarray], queries: list[np.ndarray | None]
+    ) -> float | None:
+        """Meilleur cosinus entre une galerie et des empreintes à comparer."""
+        if self._embedder is None:
+            return None
+        scores = [
+            self._embedder.similarity(reference, query)
+            for reference in gallery
+            for query in queries
+            if query is not None
+        ]
+        scores = [score for score in scores if score is not None]
+        return max(scores) if scores else None
 
     def _expire_memory(self, frame_index: int) -> None:
         """Oublie les pistes perdues depuis trop longtemps.
@@ -781,6 +1085,27 @@ class MultiFaceTracker:
             return max(self.reid_max_age, self.embedding_max_age)
         return self.reid_max_age
 
+    def _prepare_small(self, frame: np.ndarray) -> None:
+        """Prépare la copie réduite de la frame pour les trackers."""
+        self._small_source = frame
+        width = frame.shape[1]
+        if self.max_track_width <= 0 or width <= self.max_track_width:
+            self._scale = 1.0
+            self._small = None
+            return
+        self._scale = self.max_track_width / width
+        self._small = cv2.resize(
+            frame, None, fx=self._scale, fy=self._scale, interpolation=cv2.INTER_AREA
+        )
+
+    def _tracker_view(self, frame: np.ndarray) -> np.ndarray:
+        """Image donnée aux trackers OpenCV : la copie réduite si elle existe."""
+        if frame is not self._small_source:
+            self._prepare_small(frame)
+        if self._small is not None and self._scale != 1.0:
+            return self._small
+        return frame
+
     def _init_handler(self, track_id: int, box: BBox, frame: np.ndarray) -> bool:
         """Crée et initialise le tracker OpenCV d'une piste.
 
@@ -792,9 +1117,19 @@ class MultiFaceTracker:
         rect = clamped.as_int_tuple()
         if rect[2] < self.min_box or rect[3] < self.min_box:
             return False
+        view = self._tracker_view(frame)
+        if self._scale != 1.0:
+            rect = BBox(
+                clamped.x * self._scale,
+                clamped.y * self._scale,
+                clamped.w * self._scale,
+                clamped.h * self._scale,
+            ).as_int_tuple()
+            if rect[2] < 4 or rect[3] < 4:
+                return False
         try:
             handler = create_opencv_tracker(self.tracker_name)
-            ok = handler.init(frame, rect)
+            ok = handler.init(view, rect)
         except (cv2.error, RuntimeError) as exc:
             LOGGER.warning("Initialisation du tracker impossible : %s", exc)
             return False
@@ -834,7 +1169,7 @@ class MultiFaceTracker:
                     track.track_id,
                 )
                 self.duplicates_removed += 1
-                self._forget(track, reason=None)
+                self._forget(track, reason=None, duplicate=True)
                 continue
             kept.append(track)
         self.tracks = kept
@@ -851,7 +1186,7 @@ class MultiFaceTracker:
             kept.append(track)
         self.tracks = kept
 
-    def _forget(self, track: Track, reason: str | None) -> None:
+    def _forget(self, track: Track, reason: str | None, duplicate: bool = False) -> None:
         """Retire une piste active et la place en mémoire de ré-identification.
 
         Args:
@@ -864,8 +1199,27 @@ class MultiFaceTracker:
         self.archived.append(track)
         self._handlers.pop(track.track_id, None)
         self._kalmans.pop(track.track_id, None)
+        self._mergeable.pop(track.track_id, None)
+        if self._tentative.pop(track.track_id, None) is not None:
+            # Disparue pendant son essai : pas (encore) une personne. Elle
+            # n'est pas comptée, mais reste en mémoire : si ce visage revient,
+            # il reprend ce numéro et son essai recommence.
+            track.confirmed = False
+            track.tentative = False
+            LOGGER.info(
+                "Piste %s non confirmee : disparue pendant sa periode d'essai.",
+                track.track_id,
+            )
+            reason = None
         if self.use_reid:
-            self._memory.append(_Memory(track=track, lost_at=self._frame_index))
+            self._memory.append(
+                _Memory(
+                    track=track,
+                    lost_at=self._frame_index,
+                    duplicate=duplicate,
+                    last_seen=self._last_seen.get(track.track_id, self._frame_index),
+                )
+            )
         if reason:
             LOGGER.info("Piste %s %s.", track.track_id, reason)
 
@@ -875,8 +1229,16 @@ class MultiFaceTracker:
             if track.trajectory and track.trajectory[-1][0] == frame_index:
                 continue
             track.append_center(frame_index)
-        self._want_detection = not self.tracks or any(
-            not track.alive for track in self.tracks
+        # Une piste est confirmée quand son visage a été vu late_window images
+        # au total (même en plusieurs morceaux réunis par ré-identification).
+        for track in self.tracks:
+            if track.track_id in self._tentative and len(track.trajectory) > self.late_window:
+                del self._tentative[track.track_id]
+                self._confirm(track)
+        self._want_detection = (
+            not self.tracks
+            or any(not track.alive for track in self.tracks)
+            or bool(self._tentative)
         )
 
 

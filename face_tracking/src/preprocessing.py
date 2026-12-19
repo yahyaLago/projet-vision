@@ -19,6 +19,7 @@ Example:
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,6 +45,10 @@ class PreprocessSettings:
         clahe_clip_limit: Seuil de contraste CLAHE.
         clahe_tile_grid: Taille de la grille CLAHE (carrée).
         hist_bins: Nombre de bins des histogrammes exportés.
+        auto_brighten: Éclaircit (correction gamma) une image **sombre**.
+        dark_threshold: Luminosité moyenne (0-255) sous laquelle l'image est
+            jugée sombre.
+        brighten_target: Luminosité moyenne visée après correction.
     """
 
     enabled: bool
@@ -53,6 +58,9 @@ class PreprocessSettings:
     clahe_clip_limit: float
     clahe_tile_grid: int
     hist_bins: int
+    auto_brighten: bool = False
+    dark_threshold: float = 60.0
+    brighten_target: float = 40.0
 
     @classmethod
     def from_config(cls, config: dict) -> PreprocessSettings:
@@ -76,6 +84,9 @@ class PreprocessSettings:
             clahe_clip_limit=float(section["clahe_clip_limit"]),
             clahe_tile_grid=int(section["clahe_tile_grid"]),
             hist_bins=int(section["hist_bins"]),
+            auto_brighten=bool(section.get("auto_brighten", False)),
+            dark_threshold=float(section.get("dark_threshold", 60)),
+            brighten_target=float(section.get("brighten_target", 40)),
         )
 
 
@@ -94,6 +105,7 @@ class Preprocessor:
             config: Configuration complète du projet.
         """
         self.settings = PreprocessSettings.from_config(config)
+        self._gamma_cache: tuple[float, np.ndarray] | None = None
         tile = self.settings.clahe_tile_grid
         self._clahe = cv2.createCLAHE(
             clipLimit=self.settings.clahe_clip_limit,
@@ -116,6 +128,8 @@ class Preprocessor:
         self._validate(frame)
         if not self.settings.enabled:
             return frame.copy()
+        if self.settings.auto_brighten:
+            frame = self.brighten_if_dark(frame)
 
         if self.settings.grayscale:
             gray = self._to_gray(frame)
@@ -131,6 +145,27 @@ class Preprocessor:
         ycrcb = cv2.cvtColor(frame, cv2.COLOR_BGR2YCrCb)
         ycrcb[:, :, 0] = self._enhance_gray(ycrcb[:, :, 0])
         return cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2BGR)
+
+    def brighten_if_dark(self, frame: np.ndarray) -> np.ndarray:
+        """Éclaircit une image sombre par correction gamma ; sinon, la rend telle quelle.
+
+        Mesuré : sans correction, YuNet ne détecte plus un visage sous ~5 %
+        de la luminosité normale ; avec, il le détecte jusqu'à ~2 %. Une
+        correction **douce** (luminosité visée 40/255) est la meilleure ; une
+        correction forte (110) amplifie le bruit et fait chuter YuNet. Un
+        simple gain créait de fausses détections.
+        L'égalisation d'histogramme, elle, dégrade YuNet (voir le README).
+        """
+        gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        mean = float(gray.mean())
+        if mean >= self.settings.dark_threshold:
+            return frame
+        level = max(mean, 1.0) / 255.0
+        gamma = math.log(self.settings.brighten_target / 255.0) / math.log(level)
+        if self._gamma_cache is None or abs(self._gamma_cache[0] - gamma) > 0.02:
+            table = np.power(np.arange(256) / 255.0, gamma) * 255.0
+            self._gamma_cache = (gamma, np.clip(table, 0, 255).astype(np.uint8))
+        return cv2.LUT(frame, self._gamma_cache[1])
 
     def histogram(self, image: np.ndarray) -> np.ndarray:
         """Calcule l'histogramme d'une image gris ou BGR.

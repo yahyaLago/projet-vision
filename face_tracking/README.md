@@ -56,6 +56,12 @@ numéro quand il réapparaît. Plusieurs mécanismes, tous réglables dans `conf
 | **Recalage d'un cadre qui a glissé** | Sur une vraie webcam, KCF dérive parfois (mouvement rapide, visage qui se rapproche) : son cadre ne recouvre plus assez le visage, et la détection ouvrait une **nouvelle** piste, donc un nouveau numéro pour la même personne. Désormais, une piste non associée récupère une détection proche (moins d'une taille de cadre) et ressemblante. Défaut trouvé lors d'un test réel à la webcam (le numéro passait de 1 à 3). | `rescue.enabled`, `rescue.max_distance` |
 | **Ré-identification (ReID)** | Une piste perdue reste en mémoire. Un visage qui (ré)apparaît est comparé à cette mémoire : s'il ressemble assez et n'est pas trop loin (`max_distance`), il **reprend son ancien numéro**. Chaque refus est expliqué dans le journal (« ressemblance 0.33 < 0.60 »). | `reid.enabled`, `max_age`, `min_similarity`, `max_distance` |
 | **Empreinte du visage (SFace)** | Avec YuNet, la ressemblance n'est plus jugée sur les couleurs mais sur une **empreinte du visage** (réseau SFace d'OpenCV Zoo, 128 nombres calculés sur le visage aligné grâce aux 5 points fournis par YuNet). Elle résiste à l'éclairage, à une tête qui tourne, à un visage coupé par le bord. Seuil 0,363 (publié avec le modèle) ; une piste avec empreinte reste en mémoire 300 images. Avec Haar ou le SSD (pas de points du visage), la couleur reste utilisée. | `reid.embedding.enabled`, `min_similarity`, `max_age`, `refresh_every` |
+| **Piste à l'essai** | Un nouveau visage n'a **pas encore de numéro** (affiché « ID ? ») tant qu'il n'a pas été vu `late_window` images (45). Une fausse détection, un reflet ou un visage revenu mal vu ne consomme donc aucun numéro. Pendant l'essai, chaque nouvelle empreinte est comparée à la mémoire : si elle reconnaît une personne partie, la piste reprend son numéro. | `reid.late_window` |
+| **Recollage des personnes** | Chaque fois que la galerie d'une personne confirmée s'enrichit (toutes les 30 images), elle est comparée aux personnes **parties**. Si les deux ne se sont jamais vues en même temps (au plus 10 images communes) et que leurs empreintes se ressemblent (cosinus ≥ 0,40), c'est la même personne : elle reprend son ancien numéro. | `reid.embedding.stitch` |
+| **Numéros sans trou** | Le numéro affiché est un **numéro de personne** (1, 2, 3…), donné à la confirmation. Après un recollage, le dernier numéro prend la place libérée. Le numéro interne de piste (`track_id`) reste dans les CSV pour le débogage. | — |
+| **Galerie d'empreintes** | Chaque personne garde ses 10 dernières empreintes prises sur de **bonnes** images (score ≥ 0,8, visage non coupé par le bord) ; la comparaison prend le meilleur cosinus. Une seule mauvaise empreinte ne fait plus échouer la reconnaissance. | `gallery_size`, `gallery_min_score` |
+| **Éclaircissement automatique** | Une image très sombre (gris moyen < 12) est éclaircie par une courbe gamma avant la détection. Mesuré : YuNet sur une image à 4 % de luminosité passe de 0 à 0,80 de F1 ; sans effet sur les images normales. | `preprocessing.auto_brighten`, `dark_threshold`, `brighten_target` |
+| **Suivi sur image réduite** | Les trackers travaillent sur une copie de 320 px de large. Le suivi passe de 13 à 29 images/s sur une session webcam, pour le même résultat. | `tracking.max_track_width` |
 | **Détection adaptative** | En plus des N images, la détection est relancée dès qu'un tracker décroche ou qu'aucun visage n'est suivi (au plus toutes les `min_redetect_gap` images). Cela rattrape un visage qui grossit (KCF a une taille fixe) et repère vite un nouveau venu. | `adaptive_redetect`, `min_redetect_gap` |
 
 Sur la séquence de démonstration (deux visages qui se croisent), on passe de
@@ -93,6 +99,37 @@ vitesse du banc d'essai est inchangée (YuNet + KCF : 24 images/s).
 > problème. Le seuil SFace (0,363) n'a pas été réglé dessus (c'est celui du modèle),
 > mais la mémoire de 300 images l'a été. Le modèle (~37 Mo) est téléchargé au premier
 > visage, ou par `python main.py --download-models`.
+
+### Pourquoi les numéros sautaient (1, 2, 4, 7…)
+
+Lors d'un test réel, l'écran affichait les numéros 1, 2, 4 et 7 pour deux personnes.
+Le numéro affiché était alors le **numéro interne de piste** : chaque fausse détection,
+chaque fragment de visage vu quelques images et chaque piste ensuite rattachée à une
+autre consommaient un numéro, même s'ils n'étaient jamais comptés. Les numéros 3, 5 et
+6 avaient été pris par ces fragments.
+
+Désormais, le numéro affiché est un **numéro de personne** donné à la confirmation (la
+piste a été vue 45 images), et le recollage réunit deux morceaux d'une même personne.
+Sessions webcam enregistrées (restées sur la machine), rejouées avec YuNet + KCF :
+
+| Session (2 personnes réelles) | Personnes comptées | Numéros affichés |
+| --- | --- | --- |
+| webcam_session | 2 | 1, 2 |
+| session2 | 2 | 1, 2 (recollage 0,54) |
+| session3 | **3** | 1, 2, 3 (un recollage 0,47) |
+| variantes de la 1re session : sombre, bruitée, réduite, originale | 2 | 1, 2 |
+
+Dans session3, le visage de la seconde personne était souvent **coupé en haut de
+l'image** : ses deux derniers morceaux ne se ressemblent qu'à 0,35, autant que deux
+personnes différentes (0,16 à 0,35 mesurés). Le seuil de recollage (0,40) n'a pas été
+baissé pour ce cas : cela aurait réuni des personnes différentes. **Un visage entier,
+de face et éclairé est la condition d'un bon comptage.**
+
+Test de croisement : `src/crossing.py` fabrique une vidéo où deux **vrais visages
+différents** (photos d'exemple d'OpenCV) se croisent, ou se rencontrent et repartent.
+Sur 12 configurations (couleurs, IoU, SFace ; détection toutes les 5 ou 15 images),
+**aucun échange de numéro**. `scripts/stress_test.py` rejoue une vidéo sous 8
+variantes (sombre, surexposée, réduite, saccadée, miroir, bruitée…).
 
 ## Installation
 
@@ -149,7 +186,7 @@ python main.py --evaluate                                               # banc d
 | `--save` | Écrit vidéo, CSV, graphique et résumé dans `outputs/` |
 | `--max-frames N` | S'arrête après N images |
 | `--evaluate` | Banc d'essai des 6 combinaisons + ablation |
-| `--download-models` | Télécharge les poids SSD et YuNet |
+| `--download-models` | Télécharge les poids SSD, YuNet, SFace et les photos d'exemple |
 
 À l'écran : un cadre plein par visage suivi, un cadre **en pointillés** pour un
 visage dont la position est estimée par Kalman, le numéro de chaque visage, la
@@ -160,8 +197,8 @@ Avec `--save`, `outputs/` contient :
 | Fichier | Contenu |
 | --- | --- |
 | `<det>_<trk>.mp4` | Vidéo annotée |
-| `<det>_<trk>_trajectories.csv` | Une ligne par visage et par image : `frame,track_id,x,y,w,h,cx,cy,confidence` |
-| `<det>_<trk>_people.csv` | **Une ligne par personne** : `track_id, first_frame, last_frame, frames_seen, counted` |
+| `<det>_<trk>_trajectories.csv` | Une ligne par visage et par image : `frame,person_id,track_id,x,y,w,h,cx,cy,confidence` (`person_id` vide pour un fragment non confirmé) |
+| `<det>_<trk>_people.csv` | Une ligne par piste, personnes d'abord : `person_id, track_id, first_frame, last_frame, frames_seen, counted` |
 | `<det>_<trk>_trajectories.png` | Graphique des trajets |
 | `<det>_<trk>_overlay.png` | Dernière image avec les trajectoires |
 
@@ -229,6 +266,16 @@ tracker toutes les 15 images, pour comparer KCF et CSRT seuls.
 | **YuNet** | **KCF** | 1.00 | 0.80 | 0.89 | 0.80 | **0.83** | **0** | **13** | **24.3** | 17.7 |
 | YuNet | CSRT | 1.00 | 0.88 | 0.93 | 0.80 | 0.81 | **0** | **11** | 7.0 | 4.1 |
 
+> **Mise à jour du 19/12/2026** (pistes à l'essai, numéros de personne, recollage) :
+> les changements de numéro sont maintenant mesurés sur le **numéro affiché**. Résultat :
+> **0 changement sur les 6 combinaisons** (Haar, DNN, YuNet × KCF, CSRT), et le succès
+> du suivi passe à 0,95 avec YuNet + KCF. **Contrepartie mesurée** : sur ce banc
+> de 50 images, où les visages sont « à l'essai » presque tout le temps, la détection
+> tourne toutes les 3 images pendant l'essai ; YuNet + KCF passe d'environ 11 à
+> 5 images/s (mesures alternées avec l'ancienne version, machine chargée). Les
+> FPS du tableau ci-dessous datent d'avant ce changement. Réduire ce coût est la
+> prochaine étape.
+
 Changements d'identifiant **avant** les améliorations du suivi (même protocole) :
 Haar+KCF 1, Haar+CSRT 5, DNN+KCF 1, DNN+CSRT 6. Aucune piste n'est plus perdue
 définitivement (1 auparavant). Le rappel des combinaisons KCF passe de 0,88 à 0,80 :
@@ -283,8 +330,10 @@ image très différente de celles vues à l'entraînement. Elle est désactivée
 
 ## Pistes
 
-- Utiliser aussi l'empreinte SFace dans l'association image par image (aujourd'hui,
-  seulement pour la ré-identification).
+- Un visage coupé par le bord ou de profil donne une empreinte peu fiable : la même
+  personne peut alors recevoir deux numéros (session3 ci-dessus).
+- Un nouveau visage affiche « ID ? » pendant ~45 images (1,5 s à 30 img/s, ~5 s à
+  9 img/s) avant de recevoir son numéro.
 - Mesurer la ré-identification sur plusieurs vraies vidéos, avec des personnes
   différentes de celles qui ont servi à régler la mémoire.
 - ByteTrack ou OC-SORT (association en deux passes, détections faibles comprises).

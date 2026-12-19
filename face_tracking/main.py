@@ -22,7 +22,7 @@ if __package__ in {None, ""}:
 from src.detection import ensure_dnn_models, ensure_sface_model, ensure_yunet_model
 from src.evaluation import run_evaluation
 from src.inference import run_inference
-from src.utils import load_config, setup_logging
+from src.utils import download_file, load_config, resolve_path, setup_logging
 
 LOGGER = logging.getLogger("main")
 
@@ -102,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         prototxt, weights = ensure_dnn_models(config)
         yunet = ensure_yunet_model(config)
         sface = ensure_sface_model(config)
+        for key in ("sample_image", "second_face_image"):
+            download_file(str(config["paths"][f"{key}_url"]), resolve_path(config["paths"][key]))
         LOGGER.info("Poids prets : %s | %s | %s | %s", prototxt, weights, yunet, sface)
         return 0
     if args.evaluate:

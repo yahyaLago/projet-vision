@@ -243,6 +243,14 @@ class Track:
         hits: Nombre de détections associées à cette piste.
         trajectory: Liste ``(frame, cx, cy)``.
         alive: Faux lorsque la piste a été abandonnée.
+        confirmed: Faux pour un fragment : une piste « à l'essai » disparue
+            avant d'être confirmée (mauvaise image d'un visage déjà suivi).
+            Elle n'est pas comptée comme une personne.
+        tentative: Vrai pendant la période d'essai : l'affichage montre
+            « ? » au lieu d'un numéro qui pourrait encore changer.
+        person_id: Numéro de **personne** affiché (1, 2, 3… sans trou),
+            attribué seulement quand la piste est confirmée. ``track_id``
+            reste un numéro interne, consommé aussi par les fragments.
     """
 
     track_id: int
@@ -254,6 +262,14 @@ class Track:
         default_factory=list
     )
     alive: bool = True
+    confirmed: bool = True
+    tentative: bool = False
+    person_id: int | None = None
+
+    @property
+    def label(self) -> str:
+        """Texte affiché : le numéro de personne, ou ``?`` pendant l'essai."""
+        return "?" if self.person_id is None else str(self.person_id)
 
     def append_center(self, frame_index: int) -> None:
         """Ajoute le centre et la boîte courants.
