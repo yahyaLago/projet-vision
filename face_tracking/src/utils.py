@@ -165,6 +165,10 @@ class BBox:
         h: Hauteur en pixels.
         confidence: Score de confiance dans [0, 1].
         label: Nom de la classe détectée.
+        landmarks: Cinq points du visage (yeux, nez, coins de la bouche) en
+            ``(x1, y1, …, x5, y5)``, fournis par YuNet ; ``None`` sinon. Ils
+            servent à aligner le visage pour l'empreinte SFace. Ignorés dans
+            les comparaisons de boîtes.
     """
 
     x: float
@@ -173,6 +177,7 @@ class BBox:
     h: float
     confidence: float = 1.0
     label: str = "face"
+    landmarks: tuple[float, ...] | None = field(default=None, compare=False, repr=False)
 
     @property
     def center(self) -> tuple[float, float]:
@@ -223,6 +228,7 @@ class BBox:
             h=max(0.0, y2 - y1),
             confidence=self.confidence,
             label=self.label,
+            landmarks=self.landmarks,
         )
 
 

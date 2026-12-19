@@ -16,6 +16,9 @@ paths:
   # Détecteur YuNet (OpenCV Zoo, ~230 Ko), téléchargé au premier usage.
   yunet_model: "models/face_detection_yunet_2023mar.onnx"
   yunet_model_url: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+  # Empreinte de visage SFace (OpenCV Zoo, ~37 Mo), pour la ré-identification.
+  sface_model: "models/face_recognition_sface_2021dec.onnx"
+  sface_model_url: "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
   annotated_dir: "data/annotated"
   celeba_dir: "data/celeba"
   sample_image: "data/samples/lena.jpg"
@@ -84,6 +87,20 @@ tracking:
     max_age: 90
     min_similarity: 0.6
     max_distance: 0.6   # fraction de la diagonale de l'image
+    # Empreinte du visage (SFace) : bien plus fiable que la couleur sur une vraie
+    # webcam (lumière, profil, visage coupé au bord). Utilisée quand le
+    # détecteur fournit les 5 points du visage (YuNet) ; sinon, la couleur sert.
+    # Le modèle est téléchargé au premier visage. min_similarity : cosinus,
+    # 0.363 est le seuil « même personne » publié avec le modèle.
+    embedding:
+      enabled: true
+      min_similarity: 0.363
+      # Une piste avec empreinte reste en mémoire plus longtemps que max_age
+      # (en images : 300 = 10 s à 30 img/s, ~35 s à 8 img/s).
+      max_age: 300
+      # Une empreinte coûte ~30 ms : recalculée au plus une fois toutes les N
+      # images par piste (toujours calculée pour un visage qui réapparaît).
+      refresh_every: 30
   # Recalage d'une piste dont le cadre a glissé (dérive du tracker sur webcam) :
   # une détection libre dont le centre est à moins de max_distance × la taille
   # de la boîte, et d'apparence ressemblante, garde l'ancien numéro.
