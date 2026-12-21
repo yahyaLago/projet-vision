@@ -48,6 +48,10 @@ preprocessing:
   brighten_target: 40
 
 detection:
+  # Largeur minimale d'un visage, en pixels (0 = tous). Ex. 60 : seules les
+  # personnes proches de la caméra sont suivies et comptées, pas le fond
+  # d'une salle. Aussi réglable avec --min-face.
+  min_face_width: 0
   confidence_threshold: 0.5
   nms_threshold: 0.3
   haar:
@@ -108,7 +112,7 @@ tracking:
     # première détection (profil, flou, bord de l'image). Pendant late_window
     # images, sa nouvelle piste peut encore être rattachée à une piste en
     # mémoire si une meilleure détection la reconnaît (empreinte SFace).
-    late_window: 45
+    late_window: 30
     # Empreinte du visage (SFace) : bien plus fiable que la couleur sur une vraie
     # webcam (lumière, profil, visage coupé au bord). Utilisée quand le
     # détecteur fournit les 5 points du visage (YuNet) ; sinon, la couleur sert.
@@ -128,6 +132,10 @@ tracking:
       # visage non coupé par le bord) ; on compare avec la plus ressemblante.
       gallery_size: 10
       gallery_min_score: 0.8
+      # Pas d'empreinte sur un visage plus étroit (pixels) : sur un visage de
+      # 24-40 px (fond d'une salle) elle est floue et peu fiable, et coûte
+      # ~30 ms. La couleur sert alors pour ce visage.
+      min_face: 40
       # Recollage : une personne confirmée est comparée aux personnes déjà
       # parties. Si elles ne se sont jamais vues en même temps (au plus
       # max_overlap images communes) et que leurs galeries se ressemblent
@@ -160,6 +168,10 @@ inference:
   trajectory_history: 80
   output_video_fps: 20.0
   fourcc: "mp4v"
+  # Webcam : enregistre aussi les images brutes (sans dessin) dans
+  # outputs/<det>_<trk>_brut.avi (MJPG, lisible même si le programme est tué).
+  # Sert à rejouer une session pour analyser un problème. Reste sur la machine.
+  record_raw: true
   # Comptage : une piste n'est comptée comme une personne que si elle a été
   # vue sur au moins ce nombre de frames (évite de compter les fausses alertes).
   count_min_frames: 5

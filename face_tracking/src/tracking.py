@@ -348,6 +348,7 @@ class MultiFaceTracker:
         self.embedding_min_similarity = float(embedding_cfg.get("min_similarity", 0.363))
         self.embedding_max_age = int(embedding_cfg.get("max_age", self.reid_max_age))
         self.embedding_refresh = int(embedding_cfg.get("refresh_every", 0))
+        self.embedding_min_face = float(embedding_cfg.get("min_face", 0))
         self.gallery_size = max(1, int(embedding_cfg.get("gallery_size", 1)))
         self.gallery_min_score = float(embedding_cfg.get("gallery_min_score", 0.0))
         stitch_cfg = embedding_cfg.get("stitch", {}) or {}
@@ -415,6 +416,12 @@ class MultiFaceTracker:
         if track.person_id is None:
             track.person_id = self._next_person
             self._next_person += 1
+            LOGGER.info(
+                "Nouvelle personne %s (piste %s, image %s).",
+                track.person_id,
+                track.track_id,
+                self._frame_index,
+            )
 
     def should_detect(self, frame_index: int) -> bool:
         """Indique si cette frame doit déclencher une détection.
@@ -925,6 +932,8 @@ class MultiFaceTracker:
         """Empreinte SFace d'une détection, si elle est possible."""
         if not self.use_embedding or detection.landmarks is None:
             return None
+        if detection.w < self.embedding_min_face:
+            return None  # visage trop petit : empreinte floue, la couleur sert
         if self._embedder is None:
             try:
                 from src.face_embedding import FaceEmbedder

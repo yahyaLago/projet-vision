@@ -97,7 +97,7 @@ flowchart LR
    - une piste dont le cadre a **glissé** à côté du visage (tracker qui dérive sur
      webcam) récupère la détection proche et ressemblante, au lieu qu'un nouveau
      numéro soit créé ;
-   - un **nouveau visage est « à l'essai »** (affiché « ID ? ») pendant 45 images :
+   - un **nouveau visage est « à l'essai »** (affiché « ID ? ») pendant 30 images :
      une fausse détection ou un visage mal vu ne reçoit pas de numéro ;
    - le numéro affiché est un **numéro de personne** (1, 2, 3… sans trou). Si une
      personne revient et que son empreinte ressemble à celle d'une personne partie

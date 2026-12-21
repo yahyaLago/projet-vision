@@ -489,3 +489,31 @@ def test_stitch_never_joins_people_seen_together() -> None:
     tracker._stitch(2)
     assert tracker.tracks[0].person_id == 2
     assert tracker.ids_created == 2
+
+
+# -- Petits visages ----------------------------------------------------------
+
+
+def test_no_embedding_for_tiny_faces() -> None:
+    """Un visage de 24 px (fond d'une salle) n'a pas d'empreinte SFace."""
+    tracker = MultiFaceTracker(load_config(), tracker_name="kcf")
+    tiny = BBox(10, 10, 24, 24, landmarks=(0.0,) * 10)
+    frame = np.zeros((120, 160, 3), dtype=np.uint8)
+    assert tracker._embed(frame, tiny) is None
+
+
+def test_min_face_option_ignores_far_faces() -> None:
+    """--min-face 100 : les visages de la démo (72 px) ne sont ni suivis ni comptés."""
+    from src.inference import run_inference
+
+    config = load_config()
+    config["detection"]["min_face_width"] = 100
+    result = run_inference(
+        config,
+        source="synthetic",
+        detector_name="haar",
+        save=False,
+        display=False,
+        max_frames=20,
+    )
+    assert result.people_count == 0

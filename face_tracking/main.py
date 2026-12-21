@@ -72,6 +72,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument(
+        "--min-face",
+        type=int,
+        default=None,
+        dest="min_face",
+        help="Ignore les visages plus etroits (pixels), ex. 60 : fond d'une salle.",
+    )
+    parser.add_argument(
         "--download-models",
         action="store_true",
         help="Telecharge les poids SSD et YuNet.",
@@ -111,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         for name, path in outputs.items():
             LOGGER.info("Sortie %s : %s", name, path)
         return 0
+    if args.min_face is not None:
+        config["detection"]["min_face_width"] = max(0, args.min_face)
     save = True if args.save else None
     result = run_inference(
         config,

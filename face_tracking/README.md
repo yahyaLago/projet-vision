@@ -56,7 +56,7 @@ numéro quand il réapparaît. Plusieurs mécanismes, tous réglables dans `conf
 | **Recalage d'un cadre qui a glissé** | Sur une vraie webcam, KCF dérive parfois (mouvement rapide, visage qui se rapproche) : son cadre ne recouvre plus assez le visage, et la détection ouvrait une **nouvelle** piste, donc un nouveau numéro pour la même personne. Désormais, une piste non associée récupère une détection proche (moins d'une taille de cadre) et ressemblante. Défaut trouvé lors d'un test réel à la webcam (le numéro passait de 1 à 3). | `rescue.enabled`, `rescue.max_distance` |
 | **Ré-identification (ReID)** | Une piste perdue reste en mémoire. Un visage qui (ré)apparaît est comparé à cette mémoire : s'il ressemble assez et n'est pas trop loin (`max_distance`), il **reprend son ancien numéro**. Chaque refus est expliqué dans le journal (« ressemblance 0.33 < 0.60 »). | `reid.enabled`, `max_age`, `min_similarity`, `max_distance` |
 | **Empreinte du visage (SFace)** | Avec YuNet, la ressemblance n'est plus jugée sur les couleurs mais sur une **empreinte du visage** (réseau SFace d'OpenCV Zoo, 128 nombres calculés sur le visage aligné grâce aux 5 points fournis par YuNet). Elle résiste à l'éclairage, à une tête qui tourne, à un visage coupé par le bord. Seuil 0,363 (publié avec le modèle) ; une piste avec empreinte reste en mémoire 300 images. Avec Haar ou le SSD (pas de points du visage), la couleur reste utilisée. | `reid.embedding.enabled`, `min_similarity`, `max_age`, `refresh_every` |
-| **Piste à l'essai** | Un nouveau visage n'a **pas encore de numéro** (affiché « ID ? ») tant qu'il n'a pas été vu `late_window` images (45). Une fausse détection, un reflet ou un visage revenu mal vu ne consomme donc aucun numéro. Pendant l'essai, chaque nouvelle empreinte est comparée à la mémoire : si elle reconnaît une personne partie, la piste reprend son numéro. | `reid.late_window` |
+| **Piste à l'essai** | Un nouveau visage n'a **pas encore de numéro** (affiché « ID ? ») tant qu'il n'a pas été vu `late_window` images (30 ; mesuré : 20 recrée un doublon, 30 donne le même résultat que 45 sur 8 sessions). Une fausse détection, un reflet ou un visage revenu mal vu ne consomme donc aucun numéro. Pendant l'essai, chaque nouvelle empreinte est comparée à la mémoire : si elle reconnaît une personne partie, la piste reprend son numéro. | `reid.late_window` |
 | **Recollage des personnes** | Chaque fois que la galerie d'une personne confirmée s'enrichit (toutes les 30 images), elle est comparée aux personnes **parties**. Si les deux ne se sont jamais vues en même temps (au plus 10 images communes) et que leurs empreintes se ressemblent (cosinus ≥ 0,40), c'est la même personne : elle reprend son ancien numéro. | `reid.embedding.stitch` |
 | **Numéros sans trou** | Le numéro affiché est un **numéro de personne** (1, 2, 3…), donné à la confirmation. Après un recollage, le dernier numéro prend la place libérée. Le numéro interne de piste (`track_id`) reste dans les CSV pour le débogage. | — |
 | **Galerie d'empreintes** | Chaque personne garde ses 10 dernières empreintes prises sur de **bonnes** images (score ≥ 0,8, visage non coupé par le bord) ; la comparaison prend le meilleur cosinus. Une seule mauvaise empreinte ne fait plus échouer la reconnaissance. | `gallery_size`, `gallery_min_score` |
@@ -109,7 +109,7 @@ autre consommaient un numéro, même s'ils n'étaient jamais comptés. Les numé
 6 avaient été pris par ces fragments.
 
 Désormais, le numéro affiché est un **numéro de personne** donné à la confirmation (la
-piste a été vue 45 images), et le recollage réunit deux morceaux d'une même personne.
+piste a été vue 30 images), et le recollage réunit deux morceaux d'une même personne.
 Sessions webcam enregistrées (restées sur la machine), rejouées avec YuNet + KCF :
 
 | Session (2 personnes réelles) | Personnes comptées | Numéros affichés |
@@ -185,12 +185,29 @@ python main.py --evaluate                                               # banc d
 | `--display` / `--no-display` | Ouvre ou non la fenêtre (ouverte par défaut, touche `q` pour quitter) |
 | `--save` | Écrit vidéo, CSV, graphique et résumé dans `outputs/` |
 | `--max-frames N` | S'arrête après N images |
+| `--min-face N` | Ignore les visages de moins de N pixels de large (ex. 60 : seules les personnes proches de la caméra, pas le fond d'une salle) |
 | `--evaluate` | Banc d'essai des 6 combinaisons + ablation |
 | `--download-models` | Télécharge les poids SSD, YuNet, SFace et les photos d'exemple |
 
 À l'écran : un cadre plein par visage suivi, un cadre **en pointillés** pour un
-visage dont la position est estimée par Kalman, le numéro de chaque visage, la
-vitesse (FPS) et le **nombre de personnes distinctes**.
+visage dont la position est estimée par Kalman, le numéro de chaque visage (« ID ? »
+pendant la période d'essai), la vitesse (FPS) et deux compteurs :
+
+- **A l'ecran** : visages visibles maintenant ;
+- **Personnes vues** : personnes différentes depuis le début. Une personne qui
+  sort et revient garde son numéro et n'augmente pas ce total ; s'il augmente
+  quand quelqu'un revient, c'est qu'elle n'a pas été reconnue.
+
+Arrêt avec `q`, `Échap`, la croix de la fenêtre ou Ctrl+C : les résultats sont
+toujours écrits. Avec la webcam et `--save`, les images brutes sont aussi
+enregistrées dans `outputs/<det>_<trk>_brut.avi` (lisible même si le programme est
+coupé) pour rejouer une session et analyser un problème ; ce fichier reste sur la
+machine (`outputs/` n'est pas versionné).
+
+Dans une salle avec du monde, **tous les visages sont comptés**, y compris au fond.
+Lors d'un test réel, 6 « personnes vues » étaient bien 6 personnes différentes
+(jusqu'à 5 visages en même temps). Les visages de moins de 40 px n'ont pas
+d'empreinte SFace (trop floue) ; `--min-face 60` ignore le fond.
 
 Avec `--save`, `outputs/` contient :
 
@@ -332,7 +349,7 @@ image très différente de celles vues à l'entraînement. Elle est désactivée
 
 - Un visage coupé par le bord ou de profil donne une empreinte peu fiable : la même
   personne peut alors recevoir deux numéros (session3 ci-dessus).
-- Un nouveau visage affiche « ID ? » pendant ~45 images (1,5 s à 30 img/s, ~5 s à
+- Un nouveau visage affiche « ID ? » pendant ~30 images (1 s à 30 img/s, ~3 s à
   9 img/s) avant de recevoir son numéro.
 - Mesurer la ré-identification sur plusieurs vraies vidéos, avec des personnes
   différentes de celles qui ont servi à régler la mémoire.

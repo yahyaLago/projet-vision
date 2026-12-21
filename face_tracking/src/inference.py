@@ -141,84 +141,107 @@ def run_inference(
     stem = f"{det_name}_{trk_name}"
 
     writer: cv2.VideoWriter | None = None
+    raw_writer: cv2.VideoWriter | None = None
     video_path = output_dir / f"{stem}.mp4" if do_save else None
+    record_raw = (
+        do_save
+        and str(source_name).isdigit()
+        and bool(config["inference"].get("record_raw", False))
+    )
     started = time.perf_counter()
     processed = 0
     last_canvas: np.ndarray | None = None
     window = str(config["inference"]["window_name"])
     min_frames = int(config["inference"].get("count_min_frames", 1))
+    min_face = int(config["detection"].get("min_face_width", 0) or 0)
     timer = _StageTimer()
     first_frame_ms = 0.0
     detections_run = 0
     diagnosis = MissDiagnosis(config, threshold=_detector_threshold(det_name, config))
 
     with open_source(source_name, config, max_frames=limit) as frame_source:
-        for item in frame_source:
-            frame_started = time.perf_counter()
-            if item.image is None or item.image.size == 0:
-                raise ValueError(f"Frame vide a l'indice {item.index}.")
-            with timer("pretraitement"):
-                prepared = (
-                    preprocessor.apply(item.image)
-                    if config["preprocessing"]["enabled"]
-                    else item.image
-                )
-            detections = None
-            if tracker.should_detect(item.index):
-                with timer("detection"):
-                    detections = detector.detect(prepared)
-                detections_run += 1
-                diagnosis.observe(
-                    prepared,
-                    detections,
-                    item.index,
-                    best_rejected=getattr(detector, "best_rejected", None),
-                )
-            with timer("suivi"):
-                active = tracker.step(prepared, item.index, detections)
-            with timer("dessin"):
-                people = count_people(
-                    list(tracker.archived) + list(tracker.tracks), min_frames
-                )
-                canvas = _draw(
-                    item.image,
-                    active,
-                    config,
-                    _elapsed_fps(started, processed + 1),
-                    people=people,
-                )
-            last_canvas = canvas
-            if do_save and writer is None and video_path is not None:
-                writer = _open_writer(
-                    video_path,
-                    frame_source.fps,
-                    canvas.shape[1],
-                    canvas.shape[0],
-                    config,
-                )
-            if writer is not None:
-                with timer("ecriture_video"):
-                    writer.write(canvas)
-            if do_display:
-                with timer("affichage"):
-                    status = _show(window, canvas)
-                if status == "quit":
-                    break
-                if status == "hidden":
-                    do_display = False
-            if processed == 0:
-                first_frame_ms = (time.perf_counter() - frame_started) * 1000.0
-            processed += 1
+        try:
+            for item in frame_source:
+                frame_started = time.perf_counter()
+                if record_raw:
+                    if raw_writer is None:
+                        raw_path = output_dir / f"{stem}_brut.avi"
+                        height, width = item.image.shape[:2]
+                        raw_writer = cv2.VideoWriter(
+                            str(raw_path),
+                            cv2.VideoWriter_fourcc(*"MJPG"),
+                            max(frame_source.fps, 1.0),
+                            (width, height),
+                        )
+                        LOGGER.info("Enregistrement brut : %s", raw_path)
+                    raw_writer.write(item.image)
+                if item.image is None or item.image.size == 0:
+                    raise ValueError(f"Frame vide a l'indice {item.index}.")
+                with timer("pretraitement"):
+                    prepared = (
+                        preprocessor.apply(item.image)
+                        if config["preprocessing"]["enabled"]
+                        else item.image
+                    )
+                detections = None
+                if tracker.should_detect(item.index):
+                    with timer("detection"):
+                        detections = detector.detect(prepared)
+                    if min_face > 0:
+                        detections = [box for box in detections if box.w >= min_face]
+                    detections_run += 1
+                    diagnosis.observe(
+                        prepared,
+                        detections,
+                        item.index,
+                        best_rejected=getattr(detector, "best_rejected", None),
+                    )
+                with timer("suivi"):
+                    active = tracker.step(prepared, item.index, detections)
+                with timer("dessin"):
+                    people = count_people(list(tracker.archived) + list(tracker.tracks), min_frames)
+                    canvas = _draw(
+                        item.image,
+                        active,
+                        config,
+                        _elapsed_fps(started, processed + 1),
+                        people=people,
+                    )
+                last_canvas = canvas
+                if do_save and writer is None and video_path is not None:
+                    writer = _open_writer(
+                        video_path,
+                        frame_source.fps,
+                        canvas.shape[1],
+                        canvas.shape[0],
+                        config,
+                    )
+                if writer is not None:
+                    with timer("ecriture_video"):
+                        writer.write(canvas)
+                if do_display:
+                    with timer("affichage"):
+                        status = _show(window, canvas)
+                    if status == "quit":
+                        break
+                    if status == "hidden":
+                        do_display = False
+                if processed == 0:
+                    first_frame_ms = (time.perf_counter() - frame_started) * 1000.0
+                processed += 1
+        except KeyboardInterrupt:
+            # Ctrl+C : on s'arrête proprement, les résultats sont quand même écrits.
+            LOGGER.info("Arret par Ctrl+C : ecriture des resultats.")
 
+    if raw_writer is not None:
+        raw_writer.release()
     if writer is not None:
         writer.release()
     if do_display:
         cv2.destroyWindow(window)
 
     elapsed = max(time.perf_counter() - started, 1e-6)
-    exported = sorted(
-        list(tracker.archived) + list(tracker.tracks), key=lambda t: t.track_id
-    )
+    exported = sorted(list(tracker.archived) + list(tracker.tracks), key=lambda t: t.track_id)
     result = InferenceResult(
         frames=processed,
         mean_fps=processed / elapsed,
@@ -239,12 +262,8 @@ def run_inference(
     if do_save and processed > 0:
         result.video_path = video_path
         result.csv_path = _write_csv(output_dir / f"{stem}_trajectories.csv", exported)
-        result.plot_path = _plot_trajectories(
-            output_dir / f"{stem}_trajectories.png", exported
-        )
-        result.people_path = _write_people(
-            output_dir / f"{stem}_people.csv", exported, min_frames
-        )
+        result.plot_path = _plot_trajectories(output_dir / f"{stem}_trajectories.png", exported)
+        result.people_path = _write_people(output_dir / f"{stem}_people.csv", exported, min_frames)
         if last_canvas is not None:
             overlay = _draw_full_trajectories(last_canvas, exported, config)
             result.overlay_path = output_dir / f"{stem}_overlay.png"
@@ -286,9 +305,7 @@ class _StageTimer:
         try:
             yield
         finally:
-            self.totals[name] = self.totals.get(name, 0.0) + (
-                time.perf_counter() - started
-            )
+            self.totals[name] = self.totals.get(name, 0.0) + (time.perf_counter() - started)
 
     def mean_ms(self, frames: int) -> dict[str, float]:
         """Temps moyen par frame de chaque étape, en millisecondes."""
@@ -301,9 +318,7 @@ def _log_timings(result: InferenceResult, detections_run: int) -> None:
     """Journalise la répartition du temps de calcul."""
     if not result.stage_ms:
         return
-    details = ", ".join(
-        f"{name} {value:.1f} ms" for name, value in sorted(result.stage_ms.items())
-    )
+    details = ", ".join(f"{name} {value:.1f} ms" for name, value in sorted(result.stage_ms.items()))
     LOGGER.info(
         "Temps moyen par frame : %s. Premiere frame : %.0f ms (demarrage a froid). "
         "Detections lancees : %s/%s frames.",
@@ -379,9 +394,7 @@ def _draw(
                 thickness,
             )
         else:
-            _dashed_rectangle(
-                canvas, (x_pos, y_pos), (x_pos + width, y_pos + height), color
-            )
+            _dashed_rectangle(canvas, (x_pos, y_pos), (x_pos + width, y_pos + height), color)
         cv2.putText(
             canvas,
             f"ID {track.label}",
@@ -399,7 +412,8 @@ def _draw(
             cv2.line(canvas, p1, p2, trail, max(1, thickness - 1))
     header = f"FPS {fps:.1f}"
     if people is not None:
-        header += f"  |  Personnes {people}"
+        on_screen = sum(1 for track in tracks if track.alive)
+        header += f"  |  A l'ecran {on_screen}  |  Personnes vues {people}"
     cv2.putText(
         canvas,
         header,
@@ -433,9 +447,7 @@ def _dashed_rectangle(
         cv2.line(canvas, (x2, start), (x2, end), color, 1)
 
 
-def _draw_full_trajectories(
-    frame: np.ndarray, tracks: list[Track], config: dict
-) -> np.ndarray:
+def _draw_full_trajectories(frame: np.ndarray, tracks: list[Track], config: dict) -> np.ndarray:
     """Redessine l'historique complet des centres sur la dernière frame."""
     return _draw(frame, tracks, config, fps=0.0)
 
@@ -445,12 +457,16 @@ def _show(window: str, canvas: np.ndarray) -> str:
 
     Returns:
         ``ok``, ``hidden`` si la fenêtre est indisponible, ``quit`` si
-        l'utilisateur appuie sur ``q``.
+        l'utilisateur appuie sur ``q`` ou Échap, ou ferme la fenêtre.
     """
     try:
         cv2.imshow(window, canvas)
-        if cv2.waitKey(1) & 0xFF == ord("q"):
+        key = cv2.waitKey(1) & 0xFF
+        if key in (ord("q"), 27):  # q ou Échap
             LOGGER.info("Arret demande par l'utilisateur.")
+            return "quit"
+        if cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+            LOGGER.info("Fenetre fermee : arret.")
             return "quit"
     except cv2.error as exc:
         LOGGER.warning("Affichage desactive : %s", exc)
@@ -458,9 +474,7 @@ def _show(window: str, canvas: np.ndarray) -> str:
     return "ok"
 
 
-def _open_writer(
-    path: Path, fps: float, width: int, height: int, config: dict
-) -> cv2.VideoWriter:
+def _open_writer(path: Path, fps: float, width: int, height: int, config: dict) -> cv2.VideoWriter:
     """Ouvre un ``VideoWriter`` MP4.
 
     Raises:
@@ -487,13 +501,9 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
             ["frame", "person_id", "track_id", "x", "y", "w", "h", "cx", "cy", "confidence"]
         )
         for track in tracks:
-            centers = {
-                frame_index: (cx, cy) for frame_index, cx, cy in track.trajectory
-            }
+            centers = {frame_index: (cx, cy) for frame_index, cx, cy in track.trajectory}
             for frame_index, x_pos, y_pos, width, height in track.observations:
-                cx, cy = centers.get(
-                    frame_index, (x_pos + width / 2.0, y_pos + height / 2.0)
-                )
+                cx, cy = centers.get(frame_index, (x_pos + width / 2.0, y_pos + height / 2.0))
                 writer.writerow(
                     [
                         frame_index,
