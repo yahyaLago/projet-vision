@@ -120,7 +120,23 @@ tracking:
     # 0.363 est le seuil « même personne » publié avec le modèle.
     embedding:
       enabled: true
+      # Seuil « même personne » (cosinus), seuil publié avec le modèle. Sert au
+      # rattachement pendant l'essai (plusieurs images) et au recalage.
       min_similarity: 0.363
+      # Zone ambiguë : entre min_similarity et revive_min_similarity, SFace
+      # ne départage pas bien deux personnes (mesuré sur webcam : vraies
+      # reconnaissances à 0,37-0,39, une fausse à 0,37 : une autre personne a
+      # pris le numéro de celui qui venait de sortir). Dans cette zone, la
+      # ressemblance ne compte que si le visage réapparaît à moins de
+      # ambiguous_max_distance (fraction de la diagonale) de l'ancien.
+      revive_min_similarity: 0.40
+      ambiguous_max_distance: 0.15
+      # Garde d'identité : sur une bonne image, si l'empreinte d'une piste
+      # confirmée ne ressemble plus du tout à sa galerie (< conflict_similarity)
+      # conflict_count fois de suite, son cadre a sauté sur un autre visage :
+      # la piste est coupée et ce visage recevra son propre numéro.
+      conflict_similarity: 0.15
+      conflict_count: 2
       # Une piste avec empreinte reste en mémoire plus longtemps que max_age
       # (en images : 300 = 10 s à 30 img/s, ~35 s à 8 img/s).
       max_age: 300

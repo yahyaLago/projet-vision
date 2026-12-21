@@ -346,9 +346,17 @@ class MultiFaceTracker:
         embedding_cfg = reid_cfg.get("embedding", {}) or {}
         self.use_embedding = self.use_reid and bool(embedding_cfg.get("enabled", False))
         self.embedding_min_similarity = float(embedding_cfg.get("min_similarity", 0.363))
+        self.revive_min_similarity = float(
+            embedding_cfg.get("revive_min_similarity", self.embedding_min_similarity)
+        )
+        self.ambiguous_max_distance = float(embedding_cfg.get("ambiguous_max_distance", 1.0))
         self.embedding_max_age = int(embedding_cfg.get("max_age", self.reid_max_age))
         self.embedding_refresh = int(embedding_cfg.get("refresh_every", 0))
         self.embedding_min_face = float(embedding_cfg.get("min_face", 0))
+        self.conflict_similarity = float(embedding_cfg.get("conflict_similarity", -1.0))
+        self.conflict_count = int(embedding_cfg.get("conflict_count", 0))
+        self._conflicts: dict[int, int] = {}
+        self.identity_splits = 0  # pistes coupées par la garde d'identité
         self.gallery_size = max(1, int(embedding_cfg.get("gallery_size", 1)))
         self.gallery_min_score = float(embedding_cfg.get("gallery_min_score", 0.0))
         stitch_cfg = embedding_cfg.get("stitch", {}) or {}
@@ -496,6 +504,12 @@ class MultiFaceTracker:
         matched_track_indexes = {track_index for track_index, _det in matches}
         for track_index, det_index in matches:
             self._reinit(self.tracks[track_index], detections[det_index], frame)
+        # Garde d'identité : une piste coupée rend sa détection, qui ouvre
+        # tout de suite une piste pour le visage réellement vu.
+        for track_index, det_index in matches:
+            if self.tracks[track_index].misses >= self.max_misses:
+                free_dets.append(det_index)
+                matched_track_indexes.discard(track_index)
         for track_index in sorted(matched_track_indexes):
             self._late_revive(track_index, frame_index)
         for track_index in free_tracks:
@@ -750,6 +764,7 @@ class MultiFaceTracker:
             last_x, last_y = entry.track.bbox.center
             new_x, new_y = detection.center
             distance = math.hypot(new_x - last_x, new_y - last_y) / diagonal
+            threshold = self._ambiguous_threshold(kind, threshold, distance)
             margin = score - threshold
             if closest is None or margin > closest[0] - closest[1]:
                 closest = (score, threshold, distance, entry.track.track_id, kind)
@@ -849,11 +864,13 @@ class MultiFaceTracker:
             score, threshold, kind = self._identity_score(
                 entry.track.track_id, signature, embedding
             )
-            if score < threshold:
-                continue  # même seuil que la ré-identification ordinaire
             last_x, last_y = entry.track.bbox.center
             new_x, new_y = track.bbox.center
-            if math.hypot(new_x - last_x, new_y - last_y) / diagonal > self.reid_max_distance:
+            distance = math.hypot(new_x - last_x, new_y - last_y) / diagonal
+            threshold = self._ambiguous_threshold(kind, threshold, distance)
+            if score < threshold:
+                continue  # même seuil que la ré-identification ordinaire
+            if distance > self.reid_max_distance:
                 continue
             margin = score - threshold + (0.0 if entry.track.confirmed else -1.0)
             if best is None or margin > best[3]:
@@ -975,6 +992,8 @@ class MultiFaceTracker:
         gallery = self._embeddings.setdefault(track_id, [])
         if gallery and not self._good_view(detection):
             return
+        if self._identity_conflict(track_id, gallery, embedding):
+            return  # visage d'un autre : ne pollue pas la galerie
         gallery.append(embedding)
         del gallery[: -self.gallery_size]
 
@@ -1044,6 +1063,63 @@ class MultiFaceTracker:
         for piece in [*self.tracks, *self.archived]:
             if piece.person_id == old:
                 piece.person_id = new
+
+    def _ambiguous_threshold(self, kind: str, threshold: float, distance: float) -> float:
+        """Seuil SFace selon l'endroit où le visage réapparaît.
+
+        Entre ``min_similarity`` (0,363) et ``revive_min_similarity`` (0,40),
+        l'empreinte ne départage pas bien deux personnes sur une webcam :
+        mesuré, une vraie reconnaissance à 0,37-0,39 (même personne revenue
+        au même endroit) et une fausse à 0,37 (une autre personne entrée
+        ailleurs). Dans cette zone, la ressemblance n'est acceptée que si le
+        visage réapparaît **près** de l'ancien (``ambiguous_max_distance``,
+        en fraction de la diagonale).
+        """
+        if kind != "empreinte SFace" or distance <= self.ambiguous_max_distance:
+            return threshold
+        return max(threshold, self.revive_min_similarity)
+
+    def _identity_conflict(
+        self, track_id: int, gallery: list[np.ndarray], embedding: np.ndarray
+    ) -> bool:
+        """Vrai si une bonne image montre un autre visage que celui de la piste.
+
+        Un tracker peut glisser d'un visage à un autre (deux personnes
+        proches, l'une qui sort pendant que l'autre entre) : la piste suit
+        alors quelqu'un d'autre **sous le même numéro**. L'empreinte le voit :
+        deux personnes différentes donnent un cosinus proche de 0. Après
+        ``conflict_count`` conflits de suite, la piste est coupée (elle
+        retourne en mémoire avec sa galerie intacte) et le visage suivi
+        recevra son propre numéro à la détection suivante.
+        """
+        track = next((t for t in self.tracks if t.track_id == track_id), None)
+        if (
+            self.conflict_count <= 0
+            or track is None
+            or track.person_id is None
+            or len(gallery) < 3
+        ):
+            return False
+        score = self._gallery_similarity(gallery, [embedding])
+        if score is None or score >= self.conflict_similarity:
+            self._conflicts.pop(track_id, None)
+            return False
+        count = self._conflicts.get(track_id, 0) + 1
+        self._conflicts[track_id] = count
+        if count >= self.conflict_count:
+            LOGGER.info(
+                "Personne %s (piste %s) : le cadre suit un autre visage "
+                "(empreinte %.2f < %.2f) : piste coupee.",
+                track.person_id,
+                track_id,
+                score,
+                self.conflict_similarity,
+            )
+            track.misses = self.max_misses
+            track.alive = False
+            self._conflicts.pop(track_id, None)
+            self.identity_splits += 1
+        return True
 
     def _good_view(self, detection: BBox) -> bool:
         """Vrai si la détection est sûre et que le visage n'est pas coupé."""

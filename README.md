@@ -474,9 +474,11 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
 
 **Suivi de visages**
 - Avec Haar ou le SSD, la ré-identification compare des **couleurs**, peu fiables sur
-  une vraie webcam. Avec YuNet, l'empreinte SFace est bien plus sûre : 6 sessions
-  webcam rejouées sur 7 donnent le bon compte (2). Dans la 7e, un visage souvent
-  **coupé par le haut de l'image** a reçu deux numéros : il faut des visages entiers.
+  une vraie webcam. Avec YuNet, l'empreinte SFace est bien plus sûre : 7 sessions
+  webcam rejouées sur 9 donnent le bon compte. Les deux autres comptent 1 à 2
+  personnes de trop (visages coupés par le bord, de profil) : le seuil a été choisi
+  pour qu'une personne ne **vole jamais** le numéro d'une autre, quitte à compter un
+  doublon (détails dans `face_tracking/README.md`).
 - **KCF ne gère pas le changement de taille** : la détection adaptative rattrape un visage
   qui s'approche, mais seulement une fois que le tracker a décroché.
 - La séquence synthétique ne remplace pas une vraie vidéo (profils, coupures, foule).

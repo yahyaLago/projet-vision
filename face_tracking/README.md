@@ -112,18 +112,40 @@ Désormais, le numéro affiché est un **numéro de personne** donné à la conf
 piste a été vue 30 images), et le recollage réunit deux morceaux d'une même personne.
 Sessions webcam enregistrées (restées sur la machine), rejouées avec YuNet + KCF :
 
-| Session (2 personnes réelles) | Personnes comptées | Numéros affichés |
+| Session | Personnes réelles | Comptées |
 | --- | --- | --- |
-| webcam_session | 2 | 1, 2 |
-| session2 | 2 | 1, 2 (recollage 0,54) |
-| session3 | **3** | 1, 2, 3 (un recollage 0,47) |
-| variantes de la 1re session : sombre, bruitée, réduite, originale | 2 | 1, 2 |
+| webcam_session et ses 4 variantes (sombre, bruitée, réduite, originale) | 2 | **2** |
+| session2 | 2 | 3 |
+| session3 (visage souvent coupé en haut) | 2 | 4 |
+| salle, `--min-face 60` (21/12) | 3 au premier plan | **3** |
+| salle, autre session, `--min-face 60` | au moins 3 au premier plan | 3 |
 
-Dans session3, le visage de la seconde personne était souvent **coupé en haut de
-l'image** : ses deux derniers morceaux ne se ressemblent qu'à 0,35, autant que deux
-personnes différentes (0,16 à 0,35 mesurés). Le seuil de recollage (0,40) n'a pas été
-baissé pour ce cas : cela aurait réuni des personnes différentes. **Un visage entier,
-de face et éclairé est la condition d'un bon comptage.**
+### Le numéro volé, et le choix du seuil
+
+Lors d'un test réel (21/12), un homme est sorti du champ et une femme est entrée
+presque au même endroit. Le programme l'a « reconnue » comme lui (empreinte 0,37,
+juste au-dessus du seuil publié 0,363) : **elle a pris son numéro**, et ses empreintes
+ont pollué la galerie de l'homme.
+
+Sur ces webcams, SFace a une **zone ambiguë entre 0,363 et 0,40** : on y trouve des
+vraies reconnaissances (0,37-0,39) et cette fausse (0,37). Deux réglages ont été
+comparés sur toutes les sessions :
+
+| Réglage | session2 (2 réelles) | session3 (2 réelles) | Salle (3 réelles) |
+| --- | --- | --- | --- |
+| Seuil unique 0,363 | 2 | 3 | 2 : **numéro volé** |
+| **0,40, ou 0,363 si le visage revient au même endroit** (retenu) | 3 | 4 | **3** |
+
+Le réglage strict est retenu : un numéro en double peut être réparé plus tard par le
+recollage, alors qu'un numéro volé met deux personnes sous le même numéro, pollue la
+galerie et ne se corrige jamais. **Contrepartie mesurée** : sur session2 et session3,
+une à deux personnes de plus sont comptées. Une **garde d'identité** complète ce
+réglage : si, sur une bonne image, l'empreinte d'une piste ne ressemble plus du tout à
+sa galerie (cosinus < 0,15, deux fois de suite), son cadre a sauté sur un autre visage
+et la piste est coupée.
+
+**Un visage entier, de face et éclairé est la condition d'un bon comptage** : les
+erreurs restantes viennent de visages coupés par le bord, de profil ou très petits.
 
 Test de croisement : `src/crossing.py` fabrique une vidéo où deux **vrais visages
 différents** (photos d'exemple d'OpenCV) se croisent, ou se rencontrent et repartent.

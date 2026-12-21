@@ -517,3 +517,34 @@ def test_min_face_option_ignores_far_faces() -> None:
         max_frames=20,
     )
     assert result.people_count == 0
+
+
+def test_identity_guard_cuts_a_track_that_jumped_to_another_face() -> None:
+    """Le cadre de la personne 1 glisse sur un autre visage : piste coupée."""
+    face_a, face_b = np.eye(2)
+    tracker = _stitch_tracker()
+    track = _piece(1, 1, range(0, 50))
+    tracker.tracks = [track]
+    tracker._embeddings = {1: [face_a, face_a, face_a]}
+    good = BBox(10, 10, 80, 80, confidence=0.95)
+    tracker._add_embedding(1, face_b, good)
+    assert track.misses == 0  # un seul conflit : on attend confirmation
+    tracker._add_embedding(1, face_b, good)
+    assert track.misses == tracker.max_misses
+    assert len(tracker._embeddings[1]) == 3  # galerie non polluée
+    assert tracker.identity_splits == 1
+
+
+def test_identity_guard_ignores_one_odd_view() -> None:
+    """Un conflit isolé suivi d'une bonne empreinte ne coupe rien."""
+    face_a, face_b = np.eye(2)
+    tracker = _stitch_tracker()
+    track = _piece(1, 1, range(0, 50))
+    tracker.tracks = [track]
+    tracker._embeddings = {1: [face_a, face_a, face_a]}
+    good = BBox(10, 10, 80, 80, confidence=0.95)
+    tracker._add_embedding(1, face_b, good)
+    tracker._add_embedding(1, face_a, good)
+    tracker._add_embedding(1, face_b, good)
+    assert track.misses == 0
+    assert tracker.identity_splits == 0
