@@ -22,9 +22,7 @@ from src.utils import ExtractedField, OcrLine
 # Date numérique : jour, mois et année séparés par / - ou .
 # Positifs : "12/03/2024", "3-1-24", "07.11.2023".
 # Négatifs : "2024", "12/2024", "page 12".
-DATE_NUMERIC = re.compile(
-    r"\b(?P<day>\d{1,2})[\/\-.](?P<month>\d{1,2})[\/\-.](?P<year>\d{2,4})\b"
-)
+DATE_NUMERIC = re.compile(r"\b(?P<day>\d{1,2})[\/\-.](?P<month>\d{1,2})[\/\-.](?P<year>\d{2,4})\b")
 
 # Date écrite : "12 Jan 2024", "3 janvier 2024", "1er mars 2024".
 # Positifs : "12 Jan 2024", "07 novembre 2023".
@@ -53,9 +51,7 @@ INVOICE_TOKEN = re.compile(r"\b[A-Z0-9][A-Z0-9\-\/]{2,}\b", re.IGNORECASE)
 # Code postal français ou bloc d'adresse anglaise, utilisé avec les mots-clés.
 # Positifs : "75002", "69006". Négatifs : "12.50", "2024" (4 chiffres).
 # Heure : "8:13:39", "20:15", "8.13 PM", "813,39 PM" (OCR qui a perdu les ":").
-TIME = re.compile(
-    r"\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,4}[.,:]\d{2}\s?(?:AM|PM)\b", re.IGNORECASE
-)
+TIME = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,4}[.,:]\d{2}\s?(?:AM|PM)\b", re.IGNORECASE)
 
 POSTAL = re.compile(r"(?<![\w\-])\d{5}\b")
 
@@ -176,9 +172,7 @@ def normalize_amount(raw: str) -> str | None:
             token = token.replace(",", "")
     elif "," in token:
         decimals = token.split(",")[-1]
-        token = (
-            token.replace(",", ".") if len(decimals) == 2 else token.replace(",", "")
-        )
+        token = token.replace(",", ".") if len(decimals) == 2 else token.replace(",", "")
     elif token.count(".") > 1:
         token = token.replace(".", "")
     try:
@@ -203,9 +197,7 @@ def normalize_date(raw: str, day_first: bool = True) -> str | None:
         month = MONTHS.get(_strip_accents(text_match.group("month").lower()))
         if month is None:
             return None
-        return _safe_iso(
-            int(text_match.group("year")), month, int(text_match.group("day"))
-        )
+        return _safe_iso(int(text_match.group("year")), month, int(text_match.group("day")))
     numeric = DATE_NUMERIC.search(raw)
     if numeric is None:
         return None
@@ -256,9 +248,7 @@ CURRENCIES: tuple[tuple[str, re.Pattern[str]], ...] = (
 # Taxe : TVA (France), GST/SST (Malaisie, SROIE), VAT, TAX.
 # Positifs : "TVA 20% 3.40", "GST 6% 0.54", "TAX 1.20".
 # Négatifs : "TOTAL TTC 20.40" (TTC n'est pas une ligne de taxe), "SUBTOTAL 5.00".
-VAT_KEYWORD = re.compile(
-    r"(?<![A-Z])(?:TVA|GST|SST|VAT|TAX(?:E)?)(?![A-Z])", re.IGNORECASE
-)
+VAT_KEYWORD = re.compile(r"(?<![A-Z])(?:TVA|GST|SST|VAT|TAX(?:E)?)(?![A-Z])", re.IGNORECASE)
 PERCENT = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?\s?%")
 
 # Moyens de paiement : mot-clé -> valeur normalisée.
@@ -291,13 +281,13 @@ NOT_ITEM = re.compile(
     re.IGNORECASE,
 )
 # Quantité : "2 x CROISSANT", "CROISSANT x2", "3x8.00" (3 à 8,00 l'unité).
-QUANTITY = re.compile(r"(?<![\d.,])(?P<qty>\d{1,3})\s?[xX*]\s?(?=\d|[A-Za-z]|$)|(?<![A-Za-z])[xX](?P<qty2>\d{1,3})\b")
+QUANTITY = re.compile(
+    r"(?<![\d.,])(?P<qty>\d{1,3})\s?[xX*]\s?(?=\d|[A-Za-z]|$)|(?<![A-Za-z])[xX](?P<qty2>\d{1,3})\b"
+)
 # Ce qui n'appartient pas au libellé d'un article : montants, prix unitaires
 # "x8.00", montants négatifs (remises). Un code produit seul ("0025679")
 # est gardé comme libellé.
-LABEL_NOISE = re.compile(
-    r"-?\d+\s?[.,]\s?\d{2}\b|(?<![A-Za-z])[xX*]\s?\d+(?:[.,]\s?\d+)?"
-)
+LABEL_NOISE = re.compile(r"-?\d+\s?[.,]\s?\d{2}\b|(?<![A-Za-z])[xX*]\s?\d+(?:[.,]\s?\d+)?")
 
 
 # -- Réparation des erreurs typiques de l'OCR ----------------------------------
@@ -313,7 +303,11 @@ SPLIT_DECIMAL = re.compile(r"(?<=\d)\s?([.,])\s(?=\d{2}(?!\d))|(?<=\d)\s([.,])(?
 LETTER_ZERO = re.compile(r"(?<=\d)[Oo](?=\d)")
 LETTER_ONE_QTY = re.compile(r"(?<![A-Za-z0-9])[Il|](?=[xX]\s?\d)")
 BROKEN_KEYWORDS = (
-    (re.compile(r"(?<![A-Za-z])(SUB\s?)?T[O0]TA[L1I\]|](?![A-Za-z])", re.IGNORECASE), "TOTAL"),
+    # « T0TAL », « TOTAl », « Tetel », « Totel » (ticket thermique pâle).
+    (
+        re.compile(r"(?<![A-Za-z])(SUB\s?)?T[O0E]T[AE][L1I\]|](?![A-Za-z])", re.IGNORECASE),
+        "TOTAL",
+    ),
     (re.compile(r"(?<![A-Za-z])A[MN][O0]UNT(?![A-Za-z])", re.IGNORECASE), "AMOUNT"),
     (re.compile(r"(?<![A-Za-z])CA[S5]H(?![A-Za-z])", re.IGNORECASE), "CASH"),
 )
@@ -406,9 +400,7 @@ def infer_day_first(lines: list[OcrLine], default: bool = True) -> tuple[bool, s
     return default, "valeur par defaut de la configuration"
 
 
-def extract_extra_fields(
-    lines: list[OcrLine], method: str = "rules"
-) -> dict[str, ExtractedField]:
+def extract_extra_fields(lines: list[OcrLine], method: str = "rules") -> dict[str, ExtractedField]:
     """Champs complémentaires : TVA, moyen de paiement, devise.
 
     Ces champs ne sont pas annotés dans SROIE : ils ne sont pas évalués,
@@ -498,9 +490,7 @@ def extract_items_and_discounts(
         name_candidate = previous_name
         previous_name = None
         folded = _strip_accents(line.text.upper())
-        if _contains_keyword(folded, "TOTAL") and not _contains_keyword(
-            folded, "SUBTOTAL"
-        ):
+        if _contains_keyword(folded, "TOTAL") and not _contains_keyword(folded, "SUBTOTAL"):
             break
         matches = list(AMOUNT.finditer(line.text))
         if not matches:
@@ -534,9 +524,7 @@ def extract_items_and_discounts(
             code = code_match.group("code")
             if name_candidate:
                 label = name_candidate
-        items.append(
-            {"label": label, "code": code, "quantity": quantity, "price": float(price)}
-        )
+        items.append({"label": label, "code": code, "quantity": quantity, "price": float(price)})
     return items, discounts
 
 
@@ -629,7 +617,10 @@ def check_consistency(
         candidates.append(("articles + remises + taxe", round(base + vat_value, 2)))
     if rate:
         candidates.append(
-            (f"(articles + remises) x {1 + rate:.4g} (taxe {rate:.0%})", round(base * (1 + rate), 2))
+            (
+                f"(articles + remises) x {1 + rate:.4g} (taxe {rate:.0%})",
+                round(base * (1 + rate), 2),
+            )
         )
     report["total"] = total_value
     rule, expected = min(candidates, key=lambda item: abs(total_value - item[1]))
@@ -657,7 +648,6 @@ def _as_float(value: str | float | None) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
-
 
 
 def _vat(lines: list[OcrLine]) -> tuple[str | None, str]:
@@ -767,7 +757,8 @@ def _company(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
        porte une forme juridique (``SDN BHD``, ``ENTERPRISE``, ``SARL``,
        ``LTD``…) est le nom de la société. Si la ligne précédente ouvre une
        parenthèse non fermée, le nom était coupé en deux : on les réunit.
-    2. Sinon, premières lignes majoritairement en capitales, hors date,
+    2. Sinon, une enseigne connue (``known_companies``) citée n'importe où.
+    3. Sinon, premières lignes majoritairement en capitales, hors date,
        montant et code postal.
 
     Les numéros d'enregistrement accolés au nom sont retirés.
@@ -787,7 +778,22 @@ def _company(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         name = _clean_company(" ".join(parts))
         if name:
             return name, line.text
+    # Pas de forme juridique : une enseigne connue citée dans le ticket bat la
+    # première ligne en capitales (souvent un slogan ou un logo mal lu).
+    brand = _known_company(lines, section.get("known_companies", []))
+    if brand is not None:
+        return brand
     return _company_by_case(lines, config)
+
+
+def _known_company(lines: list[OcrLine], brands: list) -> tuple[str, str] | None:
+    """Enseigne connue citée n'importe où dans le ticket (mot entier)."""
+    for brand in brands:
+        folded_brand = _strip_accents(str(brand).upper())
+        for line in lines:
+            if _contains_keyword(_strip_accents(line.text.upper()), folded_brand):
+                return str(brand), line.text
+    return None
 
 
 def _clean_company(text: str) -> str:
@@ -863,12 +869,8 @@ def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
 
     Sans code postal, on retombe sur les lignes qui portent un mot-clé de voie.
     """
-    keywords = tuple(
-        str(item).upper() for item in config["extraction"]["address_keywords"]
-    )
-    regions = tuple(
-        str(item).upper() for item in config["extraction"].get("address_regions", [])
-    )
+    keywords = tuple(str(item).upper() for item in config["extraction"]["address_keywords"])
+    regions = tuple(str(item).upper() for item in config["extraction"].get("address_regions", []))
     max_lines = int(config["extraction"].get("address_max_lines", 4))
     folded_lines = [_strip_accents(line.text.upper()) for line in lines]
 
@@ -879,6 +881,8 @@ def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         text = lines[index].text
         if ADDRESS_STOP.search(folded_lines[index]) or normalize_date(text):
             return False
+        if _ends_with_price(text):
+            return False  # « 10706 ASS PRESTIGE 16.49 » : un article
         return (
             has_keyword(index)
             or ADDRESS_START.search(text) is not None
@@ -887,7 +891,7 @@ def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
 
     postal_index = None
     for index, line in enumerate(lines):
-        if POSTAL.search(line.text) is None:
+        if POSTAL.search(line.text) is None or _ends_with_price(line.text):
             continue
         # "NO. 53, JALAN..." est un numéro de rue, pas de facture : seul un
         # mot explicite (facture, reçu, document) exclut la ligne.
@@ -900,11 +904,7 @@ def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
 
     if postal_index is not None:
         start = postal_index
-        while (
-            start > 0
-            and postal_index - start + 1 < max_lines
-            and looks_like_address(start - 1)
-        ):
+        while start > 0 and postal_index - start + 1 < max_lines and looks_like_address(start - 1):
             start -= 1
         end = postal_index
         following = postal_index + 1
@@ -913,9 +913,7 @@ def _address(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         ):
             if not ADDRESS_STOP.search(folded_lines[following]):
                 end = following
-        chosen = [
-            _clean_address_line(lines[index].text) for index in range(start, end + 1)
-        ]
+        chosen = [_clean_address_line(lines[index].text) for index in range(start, end + 1)]
         return " ".join(part for part in chosen if part), lines[postal_index].text
 
     return _address_by_keywords(lines, config)
@@ -937,9 +935,7 @@ def _clean_address_line(text: str) -> str:
 
 def _address_by_keywords(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
     """Repli : lignes qui contiennent un mot-clé de voie ou un code postal."""
-    keywords = tuple(
-        str(item).upper() for item in config["extraction"]["address_keywords"]
-    )
+    keywords = tuple(str(item).upper() for item in config["extraction"]["address_keywords"])
     chosen = []
     for line in lines:
         folded = _strip_accents(line.text.upper())
@@ -947,9 +943,13 @@ def _address_by_keywords(lines: list[OcrLine], config: dict) -> tuple[str | None
         has_keyword = any(_contains_keyword(folded, keyword) for keyword in keywords)
         if find_invoice(line.text) and not has_postal:
             continue
+        if _ends_with_price(line.text):
+            continue
         if has_postal or has_keyword:
             if normalize_date(line.text) and not POSTAL.search(line.text):
                 continue
+            if normalize_date(line.text) and re.search(r"\b\d{1,2}:\d{2}\b", line.text):
+                continue  # « 13.12.2023 13:14 ... 01352 » : date et heure de caisse
             chosen.append(line.text.strip())
     if not chosen:
         return None, ""
@@ -980,7 +980,7 @@ def _total(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
     fallback: tuple[float, str, str] | None = None
     for line in lines:
         folded = _strip_accents(line.text.upper())
-        amount = _last_amount(line.text)
+        amount = _last_amount(line.text) or _dashed_amount(line.text)
         if amount is None or float(amount) <= 0.0:
             continue
         if any(_contains_keyword(folded, keyword) for keyword in weak):
@@ -990,11 +990,7 @@ def _total(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         if any(_contains_keyword(folded, keyword) for keyword in exclude):
             continue
         rank = next(
-            (
-                index
-                for index, keyword in enumerate(strong)
-                if _contains_keyword(folded, keyword)
-            ),
+            (index for index, keyword in enumerate(strong) if _contains_keyword(folded, keyword)),
             None,
         )
         if rank is None:
@@ -1002,11 +998,68 @@ def _total(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         candidate = (rank, -float(amount), amount, line.text)
         if best is None or candidate[:2] < best[:2]:
             best = candidate
+    paid = _total_from_change(lines)
+    if paid is not None and (best is None or abs(float(best[2]) - float(paid[0])) > 0.10):
+        # Le total lu manque ou contredit « espèces - monnaie rendue » : la
+        # ligne du total a été mal lue (« 365-69. » pour 35,69).
+        return paid
     if best is not None:
         return best[2], best[3]
     if fallback is not None:
         return fallback[1], fallback[2]
     return None, ""
+
+
+def _dashed_amount(text: str) -> str | None:
+    """Montant en fin de ligne dont la virgule est lue comme un tiret.
+
+    Ticket thermique pâle : ``TOTAL A PAYER 36-69.`` pour 36,69. Seulement
+    en fin de ligne, pour ne pas prendre une date ou un code (``12-2023``).
+    """
+    match = re.search(r"(?<![\d-])(\d{1,5})\s?[-~]\s?(\d{2})\.?\s*$", text.strip())
+    if match is None:
+        return None
+    return f"{match.group(1)}.{match.group(2)}"
+
+
+def _ends_with_price(text: str) -> bool:
+    """Vrai si la ligne se termine par un prix (``... 16.49``, ``4,90 €``)."""
+    return re.search(r"\d[.,]\d{2}\s*(?:[A-Z€$*]{1,3})?\s*$", text.strip()) is not None
+
+
+def _total_from_change(lines: list[OcrLine]) -> tuple[str, str] | None:
+    """Total déduit du paiement : montant donné en espèces moins la monnaie rendue.
+
+    ``Espèces 50,00`` et ``A RENDRE 14,31`` donnent 35,69. C'est une preuve
+    indépendante de la ligne du total, souvent abîmée par l'OCR.
+    """
+    cash: float | None = None
+    change: float | None = None
+    cash_line = change_line = ""
+    previous: tuple[float, str] | None = None  # dernière ligne avec un montant
+    for line in lines:
+        folded = _strip_accents(line.text.upper())
+        amount = _last_amount(line.text)
+        if amount is None:
+            continue
+        value = float(amount)
+        if re.search(r"(?<![A-Z])(?:A RENDRE|RENDU|MONNAIE|CHANGE)(?![A-Z])", folded):
+            change, change_line = value, line.text
+            # Mot « Espèces » illisible (« Eareces ») : le montant donné est
+            # sur la ligne juste au-dessus de la monnaie rendue.
+            if cash is None and previous is not None and previous[0] > value:
+                cash, cash_line = previous
+            previous = (value, line.text)
+        elif re.search(r"(?<![A-Z])(?:ESPECES|CASH)(?![A-Z])", folded) and not re.search(
+            r"ROUNDING|ARRONDI", folded
+        ):
+            if cash is None or value > cash:
+                cash, cash_line = value, line.text
+        previous = (value, line.text)
+    if cash is None or change is None or cash <= change:
+        return None
+    total = round(cash - change, 2)
+    return f"{total:.2f}", f"{cash_line.strip()} - {change_line.strip()}"
 
 
 def total_from_line(text: str) -> str | None:
@@ -1098,7 +1151,5 @@ def _safe_iso(year: int, month: int, day: int) -> str | None:
 
 def _strip_accents(text: str) -> str:
     """Retire les accents pour les comparaisons de mots-clés."""
-    replacements = str.maketrans(
-        "ÀÂÄÉÈÊËÎÏÔÖÙÛÜÇàâäéèêëîïôöùûüç", "AAAEEEEIIOOUUUCaaaeeeeiioouuuc"
-    )
+    replacements = str.maketrans("ÀÂÄÉÈÊËÎÏÔÖÙÛÜÇàâäéèêëîïôöùûüç", "AAAEEEEIIOOUUUCaaaeeeeiioouuuc")
     return text.translate(replacements)

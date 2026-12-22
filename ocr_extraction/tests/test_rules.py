@@ -100,3 +100,51 @@ def _matches(kind: str, sample: str) -> bool:
     if kind == "amount":
         return normalize_amount(sample) is not None
     return find_invoice(sample) is not None
+
+
+def _french_receipt(total_line: str, cash_word: str = "Especes") -> str:
+    return "\n".join(
+        [
+            "CRISTALINE 1.5L 0,60",
+            "SAC TOILE DE JUTE 4,90",
+            total_line,
+            f"{cash_word} 50,00",
+            "A RENDRE 14,31",
+            "TOTAL TVA 2,42",
+            "Telechargez l'application CARREFOUR",
+            "13.12.2023 13:14 0132 220",
+        ]
+    )
+
+
+def test_french_receipt_brand_total_and_vat_line() -> None:
+    config = load_config()
+    lines = lines_from_text(_french_receipt("6 ARTICLES TOTAL A PAYER 35,69"))
+    fields = extract_fields(lines, config, method="rules")
+    assert fields["company"].value == "Carrefour"
+    assert fields["total"].value == "35.69"  # pas « TOTAL TVA 2,42 »
+    assert fields["address"].value is None  # la ligne date/heure n'est pas une adresse
+
+
+def test_total_from_cash_minus_change_when_total_line_is_unreadable() -> None:
+    config = load_config()
+    lines = lines_from_text(_french_receipt("6 ARTICLES TOTAL A PAYER", cash_word="Eareces"))
+    assert extract_fields(lines, config, method="rules")["total"].value == "35.69"
+
+
+def test_dashed_total_amount() -> None:
+    config = load_config()
+    lines = lines_from_text("ARTICLE 4,90\nTOTAL A PAYER 36-69.")
+    assert extract_fields(lines, config, method="rules")["total"].value == "36.69"
+
+
+def test_small_image_is_upscaled_large_one_untouched() -> None:
+    import numpy as np
+
+    from src.preprocessing import Preprocessor
+
+    preprocessor = Preprocessor(load_config())
+    small = np.zeros((516, 387, 3), dtype=np.uint8)
+    assert preprocessor.upscale_small(small).shape[0] == 516 * 4
+    large = np.zeros((1200, 800, 3), dtype=np.uint8)
+    assert preprocessor.upscale_small(large) is large

@@ -2,6 +2,11 @@
 
 [![tests](https://github.com/yahyaLago/projet-vision/actions/workflows/tests.yml/badge.svg)](https://github.com/yahyaLago/projet-vision/actions/workflows/tests.yml)
 
+**Cas d'usage : l'analyse d'un point de vente.** Une caméra au comptoir **compte les
+clients** distincts et mesure leur **temps de présence** ; les **tickets de caisse** sont
+lus automatiquement (société, date, total, TVA, articles). Le tout sur un simple PC,
+sans carte graphique, et sans qu'aucune image ne quitte la machine.
+
 Ce dépôt regroupe **deux applications de vision par ordinateur**, écrites en Python,
 qui tournent entièrement sur **CPU** (aucune carte graphique nécessaire), et une
 **interface web** qui permet de les utiliser sans ligne de commande.
@@ -30,7 +35,9 @@ Les deux applications sont **indépendantes** : on peut utiliser l'une sans l'au
 8. [Organisation du code](#organisation-du-code)
 9. [Résultats principaux](#résultats-principaux)
 10. [Limites connues](#limites-connues)
-11. [Problèmes fréquents](#problèmes-fréquents)
+11. [Vie privée et données personnelles](#vie-privée-et-données-personnelles)
+12. [Problèmes fréquents](#problèmes-fréquents)
+13. [Licence](#licence)
 
 ---
 
@@ -191,8 +198,8 @@ Deux onglets dans le navigateur :
 
 | Onglet | Ce qu'on peut faire |
 | --- | --- |
-| **Suivi de visages** | Choisir la source (séquence de démo, vidéo envoyée, photo prise avec la webcam), le détecteur, le tracker et la fréquence de détection. Résultat : aperçu animé annoté, nombre de personnes, nombre de ré-identifications, graphique des trajectoires, tableau par personne, temps de calcul par étape, et téléchargement de la vidéo et des CSV. |
-| **Lecture de tickets (OCR)** | Déposer une image ou un PDF, choisir la méthode et le moteur OCR. Résultat : la fiche extraite (avec la confiance et la ligne source de chaque champ), la liste des articles, le texte lu, et le JSON à télécharger. |
+| **Clients : comptage et suivi** | Choisir la source : **webcam en direct** (une fenêtre s'ouvre sur le PC, `q` pour arrêter), vidéo envoyée, séquence de démo ou photo. Réglages : détecteur, tracker, fréquence de détection, **taille minimale d'un visage** (ignorer le fond d'une salle). Résultat, un **tableau de bord** : personnes distinctes, **présence moyenne**, maximum de personnes en même temps, retours reconnus ; **présence par personne** (arrivée, départ, durée, nombre de passages) ; **courbe des personnes à l'écran** seconde par seconde ; aperçu animé, trajectoires, temps de calcul, téléchargement de la vidéo et des CSV. |
+| **Tickets : lecture (OCR)** | Déposer une image ou un PDF, choisir la méthode et le moteur OCR. Résultat : la fiche extraite (avec la confiance et la ligne source de chaque champ), la liste des articles, le texte lu, et le JSON à télécharger. |
 
 ![Interface](docs/images/interface.png)
 
@@ -203,6 +210,17 @@ processus Python. Chaque application reste ainsi utilisable seule, en ligne de c
 ---
 
 ## Installation pas à pas
+
+> **Le plus simple : Docker.** Tout est installé dans l'image (Python, Tesseract,
+> Poppler, modèles) :
+>
+> ```bash
+> docker build -t projet-vision .
+> docker run -p 8501:8501 projet-vision        # interface web sur http://localhost:8501
+> ```
+>
+> La webcam n'est pas accessible depuis un conteneur sous Windows et macOS : pour le
+> suivi en direct, suivez l'installation ci-dessous.
 
 ### 1. Prérequis
 
@@ -362,11 +380,13 @@ python main.py --evaluate
 ```bash
 cd face_tracking  && pytest && ruff check src main.py tests
 cd ../ocr_extraction && pytest && ruff check src main.py tests scripts
+cd .. && pytest app/test_app.py     # l'interface web se charge sans erreur
 ```
 
 À chaque `git push`, **GitHub Actions** ([`.github/workflows/tests.yml`](.github/workflows/tests.yml))
 installe le projet sur Linux avec Python 3.11 et 3.13, installe Tesseract et Poppler,
-puis lance `ruff` et `pytest` sur les deux applications. Le badge en haut de cette
+puis lance `ruff` et `pytest` sur les deux applications et vérifie que l'interface
+web se charge. Le badge en haut de cette
 page indique si la dernière version passe les tests ; le détail est dans l'onglet
 **Actions** du dépôt.
 
@@ -493,6 +513,28 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
 
 ---
 
+## Vie privée et données personnelles
+
+Le suivi de visages traite des **données biométriques** (au sens du RGPD, article 9,
+dès qu'elles servent à identifier une personne). Ce que fait le programme :
+
+| Donnée | Où | Durée |
+| --- | --- | --- |
+| Images de la caméra | En mémoire, image par image | Effacées aussitôt |
+| Empreintes de visage SFace (128 nombres) | En mémoire seulement, jamais écrites sur disque | Jusqu'à la fin du programme |
+| Vidéo annotée, enregistrement brut `_brut.avi`, CSV de positions | `face_tracking/outputs/`, **seulement avec `--save`** | Jusqu'à suppression manuelle |
+
+- **Tout reste sur la machine** : aucune image ni empreinte n'est envoyée sur
+  Internet. Seuls les modèles sont téléchargés (une fois).
+- Le numéro d'une personne est **anonyme** et ne vaut que pour une exécution : le
+  programme ne sait pas *qui* est la personne, seulement que c'est la même qu'avant.
+  Il n'y a ni base de visages connus ni reconnaissance d'une personne nommée.
+- `outputs/` et les données sont exclus de Git (`.gitignore`) : les vidéos de test ne
+  sont jamais publiées. Les résultats chiffrés du README ont été mesurés sur des
+  vidéos restées en local.
+- **Avant de filmer quelqu'un, demandez-lui son accord**, et supprimez
+  `face_tracking/outputs/` après usage (ou n'utilisez pas `--save`).
+
 ## Problèmes fréquents
 
 | Symptôme | Cause probable | Solution |
@@ -507,3 +549,9 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
 | `EasyOCR n'est pas installe` | Moteur optionnel absent | Voir [étape 5](#5-optionnel-moteur-ocr-easyocr) ou `--engine tesseract` |
 | Le premier passage paraît lent | Démarrage à froid (chargement des modèles, ~0,5–1 s) | Normal ; le journal donne la durée de la première image à part |
 | `ModuleNotFoundError` | Environnement virtuel non activé | `.venv\Scripts\activate` (Windows) ou `source .venv/bin/activate` |
+
+## Licence
+
+[MIT](LICENSE) : libre de réutiliser, modifier et redistribuer le code, en gardant
+la mention de copyright. Les modèles téléchargés (YuNet, SFace, SSD) et le jeu SROIE
+gardent leur propre licence.

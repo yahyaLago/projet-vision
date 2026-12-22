@@ -18,11 +18,18 @@ from pathlib import Path
 import numpy as np
 
 from src.data_loader import (
+    IMAGE_EXTENSIONS,
     SampleDocument,
     list_inputs,
     load_corpus,
     read_image,
     split_documents,
+)
+from src.extraction_rules import (
+    _contains_keyword as contains_keyword,
+)
+from src.extraction_rules import (
+    _strip_accents as strip_accents,
 )
 from src.extraction_rules import (
     check_consistency,
@@ -79,9 +86,7 @@ class InformationExtractor:
         Returns:
             Document structuré.
         """
-        return self.extract_lines(
-            lines_from_text(text), source=source, mode=mode, raw_text=text
-        )
+        return self.extract_lines(lines_from_text(text), source=source, mode=mode, raw_text=text)
 
     def extract_lines(
         self,
@@ -120,6 +125,7 @@ class InformationExtractor:
                     "hybrid_rule_first", ["date", "total", "invoice_number"]
                 )
             )
+            learned = _drop_implausible(learned, self.config)
             fields = learned if selected == "ml" else _hybrid(rules, learned, rule_first)
         fields.update(extract_extra_fields(lines, method=selected))
         _day_first, reason = date_order(lines, self.config)
@@ -173,9 +179,7 @@ class InformationExtractor:
         raw_text, lines = engine.extract(prepared, psm=psm)
         return self.extract_lines(lines, source=source, mode=mode, raw_text=raw_text)
 
-    def extract_path(
-        self, path: str | Path, mode: str | None = None
-    ) -> list[DocumentResult]:
+    def extract_path(self, path: str | Path, mode: str | None = None) -> list[DocumentResult]:
         """Traite un fichier ou chaque document d'un dossier.
 
         Args:
@@ -195,9 +199,7 @@ class InformationExtractor:
             suffix = item.suffix.lower()
             if suffix == ".txt":
                 results.append(
-                    self.extract_text(
-                        item.read_text(encoding="utf-8"), source=str(item), mode=mode
-                    )
+                    self.extract_text(item.read_text(encoding="utf-8"), source=str(item), mode=mode)
                 )
             elif suffix == ".pdf":
                 pages = self.preprocessor.pdf_to_images(item)
@@ -206,9 +208,7 @@ class InformationExtractor:
                 engine = self._engine()
                 for page in pages:
                     raw_text, page_lines = engine.extract(
-                        self.preprocessor.apply(page)
-                        if engine.wants_preprocessing
-                        else page
+                        self.preprocessor.apply(page) if engine.wants_preprocessing else page
                     )
                     texts.append(raw_text)
                     lines.extend(page_lines)
@@ -217,10 +217,8 @@ class InformationExtractor:
                         lines, source=str(item), mode=mode, raw_text="\n".join(texts)
                     )
                 )
-            elif suffix in {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}:
-                results.append(
-                    self.extract_image(read_image(item), source=str(item), mode=mode)
-                )
+            elif suffix in IMAGE_EXTENSIONS:
+                results.append(self.extract_image(read_image(item), source=str(item), mode=mode))
             else:
                 raise ValueError(f"Extension non supportee : {item.suffix}")
         return results
@@ -347,9 +345,7 @@ def examples_from_documents(documents: list[SampleDocument]) -> list[LineExample
             zip(document.lines, document.line_labels, strict=True)
         ):
             position = (line.y / max_y) if line.y else index / total
-            examples.append(
-                LineExample(text=line.text, label=label, position=float(position))
-            )
+            examples.append(LineExample(text=line.text, label=label, position=float(position)))
     return examples
 
 
@@ -372,10 +368,28 @@ def _join_class(pairs: list[tuple[OcrLine, LinePrediction]]) -> ExtractedField:
         return ExtractedField("address", None, 0.0, "", "ml")
     ordered = sorted(pairs, key=lambda item: item[0].y)
     text = " ".join(line.text.strip() for line, _prediction in ordered)
-    confidence = sum(prediction.confidence for _line, prediction in ordered) / len(
-        ordered
-    )
+    confidence = sum(prediction.confidence for _line, prediction in ordered) / len(ordered)
     return ExtractedField("address", text, confidence, ordered[0][0].text, "ml")
+
+
+def _drop_implausible(fields: dict[str, ExtractedField], config: dict) -> dict[str, ExtractedField]:
+    """Écarte les choix du classifieur que les règles savent faux.
+
+    Le classifieur n'a vu que des tickets SROIE. Sur un ticket français il peut
+    prendre « TOTAL TVA 2,42 » pour le total, ou la ligne de date pour
+    l'adresse : ces lignes sont exactement celles que les règles excluent.
+    """
+    exclude = [str(item).upper() for item in config["extraction"].get("total_exclude", [])]
+    cleaned = dict(fields)
+    total = fields.get("total")
+    if total is not None and total.value:
+        folded = strip_accents(total.evidence.upper())
+        if any(contains_keyword(folded, keyword) for keyword in exclude):
+            cleaned["total"] = ExtractedField("total", None, 0.0, "", total.method)
+    address = fields.get("address")
+    if address is not None and address.value and normalize_date(address.value):
+        cleaned["address"] = ExtractedField("address", None, 0.0, "", address.method)
+    return cleaned
 
 
 def _hybrid(

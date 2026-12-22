@@ -24,7 +24,7 @@ from __future__ import annotations
 import csv
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,6 +100,7 @@ def run_inference(
     save: bool | None = None,
     display: bool | None = None,
     max_frames: int | None = None,
+    on_frame: Callable[[int, list[Track]], None] | None = None,
 ) -> InferenceResult:
     """Exécute le pipeline complet sur une source.
 
@@ -112,6 +113,8 @@ def run_inference(
         save: Écrit la vidéo, le CSV et les figures.
         display: Ouvre une fenêtre OpenCV. ``q`` interrompt.
         max_frames: Limite. 0 ou ``None`` suit la configuration.
+        on_frame: Appelée à chaque image avec ``(indice, pistes actives)`` ;
+            sert à l'évaluation sur vérité terrain (``scripts/evaluate_real.py``).
 
     Returns:
         Chemins et statistiques du passage.
@@ -149,11 +152,16 @@ def run_inference(
         and bool(config["inference"].get("record_raw", False))
     )
     started = time.perf_counter()
+    first_clock: float | None = None
     processed = 0
     last_canvas: np.ndarray | None = None
     window = str(config["inference"]["window_name"])
     min_frames = int(config["inference"].get("count_min_frames", 1))
     min_face = int(config["detection"].get("min_face_width", 0) or 0)
+    # Instant de chaque image, en secondes : horloge réelle pour une webcam,
+    # position dans la vidéo sinon (indépendante de la vitesse de calcul).
+    live = str(source_name).isdigit()
+    frame_times: dict[int, float] = {}
     timer = _StageTimer()
     first_frame_ms = 0.0
     detections_run = 0
@@ -198,6 +206,17 @@ def run_inference(
                     )
                 with timer("suivi"):
                     active = tracker.step(prepared, item.index, detections)
+                if on_frame is not None:
+                    on_frame(item.index, active)
+                if live:
+                    # Horloge réelle, comptée depuis la première image reçue : la
+                    # webcam met plusieurs secondes à s'ouvrir, qui ne sont pas
+                    # du temps de présence.
+                    now = time.perf_counter()
+                    first_clock = now if first_clock is None else first_clock
+                    frame_times[item.index] = now - first_clock
+                else:
+                    frame_times[item.index] = item.index / max(float(frame_source.fps or 0.0), 1.0)
                 with timer("dessin"):
                     people = count_people(list(tracker.archived) + list(tracker.tracks), min_frames)
                     canvas = _draw(
@@ -261,9 +280,13 @@ def run_inference(
         LOGGER.info(result.no_face_summary)
     if do_save and processed > 0:
         result.video_path = video_path
-        result.csv_path = _write_csv(output_dir / f"{stem}_trajectories.csv", exported)
+        result.csv_path = _write_csv(
+            output_dir / f"{stem}_trajectories.csv", exported, frame_times
+        )
         result.plot_path = _plot_trajectories(output_dir / f"{stem}_trajectories.png", exported)
-        result.people_path = _write_people(output_dir / f"{stem}_people.csv", exported, min_frames)
+        result.people_path = _write_people(
+            output_dir / f"{stem}_people.csv", exported, min_frames, frame_times
+        )
         if last_canvas is not None:
             overlay = _draw_full_trajectories(last_canvas, exported, config)
             result.overlay_path = output_dir / f"{stem}_overlay.png"
@@ -410,20 +433,26 @@ def _draw(
             p1 = (int(round(start[1])), int(round(start[2])))
             p2 = (int(round(end[1])), int(round(end[2])))
             cv2.line(canvas, p1, p2, trail, max(1, thickness - 1))
-    header = f"FPS {fps:.1f}"
+    parts = [f"FPS {fps:.1f}"]
     if people is not None:
         on_screen = sum(1 for track in tracks if track.alive)
-        header += f"  |  A l'ecran {on_screen}  |  Personnes vues {people}"
-    cv2.putText(
-        canvas,
-        header,
-        (8, 22),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        scale,
-        text,
-        thickness,
-        cv2.LINE_AA,
-    )
+        parts += [f"A l'ecran {on_screen}", f"Personnes vues {people}"]
+    # Une ligne si elle tient dans l'image, sinon une ligne par information.
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    one_line = "  |  ".join(parts)
+    (width, height), _ = cv2.getTextSize(one_line, font, scale, thickness)
+    lines = [one_line] if width + 16 <= canvas.shape[1] else parts
+    for row, line in enumerate(lines):
+        cv2.putText(
+            canvas,
+            line,
+            (8, 22 + row * (height + 8)),
+            font,
+            scale,
+            text,
+            thickness,
+            cv2.LINE_AA,
+        )
     return canvas
 
 
@@ -488,8 +517,10 @@ def _open_writer(path: Path, fps: float, width: int, height: int, config: dict) 
     return writer
 
 
-def _write_csv(path: Path, tracks: list[Track]) -> Path:
-    """Écrit une ligne par centre de trajectoire.
+def _write_csv(
+    path: Path, tracks: list[Track], frame_times: dict[int, float] | None = None
+) -> Path:
+    """Écrit une ligne par centre de trajectoire (``time_s`` : instant en secondes).
 
     Raises:
         OSError: Si le fichier n'est pas inscriptible.
@@ -498,8 +529,21 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
-            ["frame", "person_id", "track_id", "x", "y", "w", "h", "cx", "cy", "confidence"]
+            [
+                "frame",
+                "time_s",
+                "person_id",
+                "track_id",
+                "x",
+                "y",
+                "w",
+                "h",
+                "cx",
+                "cy",
+                "confidence",
+            ]
         )
+        times = frame_times or {}
         for track in tracks:
             centers = {frame_index: (cx, cy) for frame_index, cx, cy in track.trajectory}
             for frame_index, x_pos, y_pos, width, height in track.observations:
@@ -507,6 +551,7 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
                 writer.writerow(
                     [
                         frame_index,
+                        f"{times[frame_index]:.2f}" if frame_index in times else "",
                         "" if track.person_id is None else track.person_id,
                         track.track_id,
                         f"{x_pos:.2f}",
@@ -522,11 +567,18 @@ def _write_csv(path: Path, tracks: list[Track]) -> Path:
     return path
 
 
-def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
+def _write_people(
+    path: Path,
+    tracks: list[Track],
+    min_frames: int,
+    frame_times: dict[int, float] | None = None,
+) -> Path:
     """Écrit une ligne par personne : apparition, disparition, durée.
 
-    Colonnes : ``person_id, track_id, first_frame, last_frame, frames_seen, counted``
-    (``person_id`` vide pour un fragment, ``track_id`` = numéro interne).
+    Colonnes : ``person_id, track_id, first_frame, last_frame, frames_seen,
+    first_s, last_s, presence_s, counted`` (``person_id`` vide pour un
+    fragment, ``track_id`` = numéro interne ; ``presence_s`` = durée entre
+    apparition et disparition de ce morceau, en secondes).
     ``counted`` vaut 1 si la piste entre dans le comptage des personnes.
 
     Raises:
@@ -536,8 +588,19 @@ def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
-            ["person_id", "track_id", "first_frame", "last_frame", "frames_seen", "counted"]
+            [
+                "person_id",
+                "track_id",
+                "first_frame",
+                "last_frame",
+                "frames_seen",
+                "first_s",
+                "last_s",
+                "presence_s",
+                "counted",
+            ]
         )
+        times = frame_times or {}
         # Les personnes d'abord, dans l'ordre de leur numéro ; puis les
         # fragments (sans numéro de personne), pour le diagnostic.
         ordered = sorted(
@@ -548,6 +611,11 @@ def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
                 continue
             frames = [point[0] for point in track.trajectory]
             seen = len(track.trajectory)
+            first_s = times.get(min(frames))
+            last_s = times.get(max(frames))
+            presence = (
+                f"{last_s - first_s:.1f}" if first_s is not None and last_s is not None else ""
+            )
             writer.writerow(
                 [
                     "" if track.person_id is None else track.person_id,
@@ -555,6 +623,9 @@ def _write_people(path: Path, tracks: list[Track], min_frames: int) -> Path:
                     min(frames),
                     max(frames),
                     seen,
+                    "" if first_s is None else f"{first_s:.1f}",
+                    "" if last_s is None else f"{last_s:.1f}",
+                    presence,
                     int(
                         track.person_id is not None
                         and track.confirmed

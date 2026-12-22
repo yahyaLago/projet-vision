@@ -132,30 +132,50 @@ def show_log(process: subprocess.CompletedProcess) -> None:
 
 
 def face_tab() -> None:
-    """Onglet de détection et de suivi de visages."""
-    st.subheader("Détection et suivi de visages")
+    """Onglet de détection et de suivi de visages, avec tableau de bord."""
+    st.subheader("Comptage et suivi des personnes")
     st.caption(
-        "Chaque visage reçoit un numéro (ID) qui le suit d'une image à l'autre. "
-        "Un visage qui disparaît puis revient retrouve son numéro grâce à sa "
-        "signature de couleurs."
+        "Chaque visage reçoit un numéro de personne qui le suit d'une image à "
+        "l'autre. Une personne qui sort puis revient retrouve son numéro grâce à "
+        "l'empreinte de son visage (SFace). Rien ne quitte cet ordinateur."
     )
     source_kind = st.radio(
         "Source",
-        ["Séquence de démonstration", "Vidéo", "Photo (webcam)"],
+        ["Webcam en direct", "Vidéo", "Séquence de démonstration", "Photo (webcam)"],
         horizontal=True,
     )
-    col1, col2, col3 = st.columns(3)
+    live = source_kind == "Webcam en direct"
+    if live:
+        st.info(
+            "Une fenêtre **Face Tracking** s'ouvre sur cet ordinateur (regardez "
+            "derrière le navigateur). Appuyez sur **q** dans cette fenêtre pour "
+            "arrêter : le tableau de bord s'affiche ensuite ici."
+        )
+    col1, col2, col3, col4 = st.columns(4)
     detector = col1.selectbox(
         "Détecteur",
         ["yunet", "haar", "dnn"],
-        help="YuNet : récent et robuste. Haar : très rapide, visages de face. "
-        "DNN : SSD ResNet-10.",
+        help="YuNet (conseillé) : récent, robuste, donne les points du visage "
+        "nécessaires à l'empreinte. Haar : très rapide. DNN : SSD ResNet-10.",
     )
     tracker = col2.selectbox(
         "Tracker", ["kcf", "csrt"], help="KCF : rapide. CSRT : plus précis, plus lent."
     )
     redetect = col3.slider("Détection toutes les N images", 1, 30, 15)
-    max_frames = st.slider("Nombre maximal d'images à traiter (0 = tout)", 0, 600, 300, 50)
+    min_face = col4.slider(
+        "Taille minimale d'un visage (px)",
+        0,
+        150,
+        0,
+        10,
+        help="Ignore les visages plus petits, c'est-à-dire loin de la caméra "
+        "(fond d'une salle). 60 : seules les personnes proches sont comptées.",
+    )
+    max_frames = 0
+    if not live:
+        max_frames = st.slider(
+            "Nombre maximal d'images à traiter (0 = tout)", 0, 600, 300, 50
+        )
 
     upload = None
     photo = None
@@ -164,7 +184,8 @@ def face_tab() -> None:
     elif source_kind == "Photo (webcam)":
         photo = st.camera_input("Prenez une photo")
 
-    if not st.button("Lancer le suivi", type="primary"):
+    label = "Ouvrir la webcam" if live else "Lancer le suivi"
+    if not st.button(label, type="primary"):
         return
     if source_kind == "Vidéo" and upload is None:
         st.warning("Choisissez d'abord une vidéo.")
@@ -182,11 +203,17 @@ def face_tab() -> None:
         folder.mkdir()
         (folder / "photo.jpg").write_bytes(photo.getvalue())
         source = folder
+    elif live:
+        source = "0"
     else:
         source = "synthetic"
     outputs = work / "outputs"
     outputs.mkdir()
-    config = config_with_outputs(FACE_DIR, outputs)
+    config = config_with_outputs(
+        FACE_DIR,
+        outputs,
+        {"detection": {"min_face_width": min_face}, "inference": {"record_raw": False}},
+    )
     args = [
         "--config", str(config),
         "--source", str(source),
@@ -195,28 +222,109 @@ def face_tab() -> None:
         "--redetect-every", str(redetect),
         "--max-frames", str(max_frames),
         "--save",
-        "--no-display",
+        "--display" if live else "--no-display",
     ]
-    with st.spinner("Analyse en cours…"):
-        process = run_cli(FACE_DIR, args)
+    message = "Webcam ouverte : appuyez sur q dans sa fenêtre pour arrêter…" if live else (
+        "Analyse en cours…"
+    )
+    with st.spinner(message):
+        process = run_cli(FACE_DIR, args, timeout=3600 if live else 900)
     if process.returncode != 0:
         st.error("Le traitement a échoué.")
         show_log(process)
         return
+    face_dashboard(outputs, f"{detector}_{tracker}", process)
 
-    stem = f"{detector}_{tracker}"
-    people_path = outputs / f"{stem}_people.csv"
-    people = []
-    if people_path.is_file():
-        with people_path.open(encoding="utf-8") as handle:
-            people = list(csv.DictReader(handle))
-    counted = sum(1 for row in people if row["counted"] == "1")
+
+def read_csv_rows(path: Path) -> list[dict[str, str]]:
+    """Lignes d'un CSV, ou liste vide s'il n'existe pas."""
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def person_summary(people: list[dict[str, str]]) -> list[dict[str, object]]:
+    """Une ligne par personne comptée : arrivée, départ, temps de présence.
+
+    Une personne qui sort et revient a plusieurs morceaux (lignes) : leurs
+    durées sont additionnées.
+    """
+    summary: dict[str, dict[str, object]] = {}
+    for row in people:
+        if row.get("counted") != "1" or not row.get("person_id"):
+            continue
+        first = float(row.get("first_s") or 0.0)
+        last = float(row.get("last_s") or 0.0)
+        entry = summary.setdefault(
+            row["person_id"],
+            {"Personne": int(row["person_id"]), "Arrivée (s)": first, "Départ (s)": last,
+             "Présence (s)": 0.0, "Passages": 0},
+        )
+        entry["Arrivée (s)"] = min(entry["Arrivée (s)"], first)
+        entry["Départ (s)"] = max(entry["Départ (s)"], last)
+        entry["Présence (s)"] = round(entry["Présence (s)"] + max(0.0, last - first), 1)
+        entry["Passages"] = int(entry["Passages"]) + 1
+    return sorted(summary.values(), key=lambda item: item["Personne"])
+
+
+def on_screen_curve(trajectories: list[dict[str, str]]) -> dict[str, list[float]]:
+    """Personnes à l'écran, seconde par seconde (maximum de la seconde).
+
+    Seules les personnes numérotées comptent (pas les fragments « ID ? »), et
+    chacune une seule fois par image.
+    """
+    per_frame: dict[int, tuple[float, set[str]]] = {}
+    for row in trajectories:
+        if not row.get("time_s") or not row.get("person_id"):
+            continue
+        frame = int(row["frame"])
+        time_s, persons = per_frame.setdefault(frame, (float(row["time_s"]), set()))
+        persons.add(row["person_id"])
+    per_second: dict[int, int] = {}
+    for time_s, persons in per_frame.values():
+        second = int(time_s)
+        per_second[second] = max(per_second.get(second, 0), len(persons))
+    seconds = sorted(per_second)
+    return {
+        "Seconde": [float(s) for s in seconds],
+        "Personnes à l'écran": [float(per_second[s]) for s in seconds],
+    }
+
+
+def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProcess) -> None:
+    """Tableau de bord : compteurs, présence par personne, courbe, aperçu."""
+    people = read_csv_rows(outputs / f"{stem}_people.csv")
+    trajectories = read_csv_rows(outputs / f"{stem}_trajectories.csv")
     log = process.stdout + process.stderr
+    summary = person_summary(people)
+    curve = on_screen_curve(trajectories)
+    presences = [float(row["Présence (s)"]) for row in summary]
 
-    metric1, metric2, metric3 = st.columns(3)
-    metric1.metric("Personnes distinctes", counted)
-    metric2.metric("Numéros attribués", sum(1 for row in people if row.get("person_id")))
-    metric3.metric("Ré-identifications", log.count("re-identifiee"))
+    st.markdown("### Tableau de bord")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Personnes distinctes", len(summary))
+    m2.metric(
+        "Présence moyenne",
+        f"{sum(presences) / len(presences):.1f} s" if presences else "—",
+    )
+    m3.metric(
+        "Maximum en même temps",
+        int(max(curve["Personnes à l'écran"])) if curve["Personnes à l'écran"] else 0,
+    )
+    m4.metric(
+        "Retours reconnus",
+        log.count("re-identifiee") + log.count("rattachee") + log.count("reconnue :"),
+        help="Personnes qui sont sorties puis revenues et ont retrouvé leur numéro.",
+    )
+
+    left, right = st.columns(2)
+    if summary:
+        left.markdown("**Présence par personne**")
+        left.dataframe(summary, width="stretch", hide_index=True)
+    if len(curve["Seconde"]) > 1:
+        right.markdown("**Personnes à l'écran au cours du temps**")
+        right.line_chart(curve, x="Seconde", y="Personnes à l'écran")
 
     left, right = st.columns(2)
     gif = video_to_gif(outputs / f"{stem}.mp4", outputs / f"{stem}.gif")
@@ -227,9 +335,6 @@ def face_tab() -> None:
     if (outputs / f"{stem}_trajectories.png").is_file():
         right.image(str(outputs / f"{stem}_trajectories.png"), caption="Trajectoires des centres")
 
-    if people:
-        st.markdown("**Résumé par personne**")
-        st.dataframe(people, width="stretch")
     # Diagnostic : pourquoi aucun visage n'a été détecté par moments.
     for line in log.splitlines():
         if "Aucun visage depuis" in line:
@@ -253,6 +358,8 @@ def face_tab() -> None:
         path = outputs / name
         if path.is_file():
             column.download_button(label, path.read_bytes(), file_name=name)
+    with st.expander("Détail par morceau de piste (diagnostic)"):
+        st.dataframe(people, width="stretch")
     show_log(process)
 
 
@@ -269,7 +376,10 @@ def ocr_tab() -> None:
         "les informations utiles sont rangées dans une fiche."
     )
     upload = st.file_uploader(
-        "Ticket ou facture", type=["jpg", "jpeg", "png", "bmp", "tif", "tiff", "pdf", "txt"]
+        "Ticket ou facture",
+        type=[
+            "jpg", "jpeg", "jfif", "jpe", "png", "bmp", "tif", "tiff", "webp", "pdf", "txt",
+        ],
     )
     col1, col2 = st.columns(2)
     mode = col1.selectbox(
@@ -311,7 +421,7 @@ def ocr_tab() -> None:
     result = json.loads(result_path.read_text(encoding="utf-8"))
 
     left, right = st.columns([2, 3])
-    if document.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp"}:
+    if document.suffix.lower() in {".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".bmp", ".webp"}:
         left.image(str(document), caption="Document envoyé")
     rows = []
     for name, label in FIELD_LABELS.items():
@@ -354,8 +464,13 @@ def ocr_tab() -> None:
 def main() -> None:
     """Mise en page générale."""
     st.set_page_config(page_title="Projet vision", page_icon="👁️", layout="wide")
-    st.title("Projet vision par ordinateur")
-    faces, receipts = st.tabs(["Suivi de visages", "Lecture de tickets (OCR)"])
+    st.title("Projet vision : analyse d'un point de vente")
+    st.markdown(
+        "Deux outils de vision par ordinateur, sur un simple PC sans carte graphique : "
+        "**compter les clients** et leur temps de présence devant la caméra, et **lire "
+        "les tickets de caisse** (société, date, total, TVA, articles)."
+    )
+    faces, receipts = st.tabs(["Clients : comptage et suivi", "Tickets : lecture (OCR)"])
     with faces:
         face_tab()
     with receipts:

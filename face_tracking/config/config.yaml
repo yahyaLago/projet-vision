@@ -88,6 +88,10 @@ tracking:
   max_track_width: 320
   adaptive_redetect: true
   min_redetect_gap: 3
+  # Pendant la période d'essai d'un nouveau visage (rien de perdu), écart
+  # entre deux détections. Plus grand = plus rapide, moins d'empreintes pour
+  # reconnaître le visage pendant l'essai.
+  trial_redetect_gap: 3
   # Filtre de Kalman (vitesse constante) : prolonge la trajectoire d'un
   # visage quand le tracker OpenCV le perd.
   kalman:

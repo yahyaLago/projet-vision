@@ -45,3 +45,20 @@ jobs:
 
       - name: Tests (pytest)
         run: pytest -q
+
+  # Interface web : elle doit au moins se charger sans erreur.
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Dependances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt pyyaml pytest ruff
+      - name: Style (ruff)
+        run: ruff check app
+      - name: Test de chargement
+        run: pytest -q app/test_app.py

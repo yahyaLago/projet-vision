@@ -236,8 +236,8 @@ Avec `--save`, `outputs/` contient :
 | Fichier | Contenu |
 | --- | --- |
 | `<det>_<trk>.mp4` | Vidéo annotée |
-| `<det>_<trk>_trajectories.csv` | Une ligne par visage et par image : `frame,person_id,track_id,x,y,w,h,cx,cy,confidence` (`person_id` vide pour un fragment non confirmé) |
-| `<det>_<trk>_people.csv` | Une ligne par piste, personnes d'abord : `person_id, track_id, first_frame, last_frame, frames_seen, counted` |
+| `<det>_<trk>_trajectories.csv` | Une ligne par visage et par image : `frame,time_s,person_id,track_id,x,y,w,h,cx,cy,confidence` (`person_id` vide pour un fragment non confirmé) |
+| `<det>_<trk>_people.csv` | Une ligne par piste, personnes d'abord : `person_id, track_id, first_frame, last_frame, frames_seen, first_s, last_s, presence_s, counted` (secondes : horloge réelle pour la webcam, position dans la vidéo sinon) |
 | `<det>_<trk>_trajectories.png` | Graphique des trajets |
 | `<det>_<trk>_overlay.png` | Dernière image avec les trajectoires |
 

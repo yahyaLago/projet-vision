@@ -1,0 +1,9 @@
+.venv
+.git
+**/__pycache__
+**/outputs/*
+**/models/*
+!**/outputs/.gitkeep
+!**/models/.gitkeep
+ocr_extraction/data
+face_tracking/data

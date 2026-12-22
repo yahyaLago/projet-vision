@@ -24,6 +24,14 @@ runtime:
 
 preprocessing:
   dpi: 150
+  # Petites images (capture d'écran, photo envoyée par messagerie) : leurs
+  # lettres font ~8 px de haut, Tesseract en veut 20 à 30. Une image de moins
+  # de upscale_below_pixels pixels est agrandie (interpolation cubique) vers
+  # upscale_target_pixels, d'un facteur 4 au plus. Mesuré sur un ticket de
+  # 387 x 516 : 2 lignes lues sans agrandissement, 42 avec. Aucune des 200
+  # images SROIE n'est concernée (la plus petite fait 280 000 pixels).
+  upscale_below_pixels: 250000
+  upscale_target_pixels: 3200000
   grayscale: true
   denoise: true
   denoise_kernel: 3
@@ -74,6 +82,31 @@ extraction:
   hybrid_rule_first: ["company", "date", "address", "total", "invoice_number"]
   uppercase_ratio: 0.7
   company_max_lines: 2
+  # Enseignes connues : cherchées dans tout le ticket (le logo, souvent un
+  # dessin, n'est pas lu par l'OCR, mais le nom revient ailleurs : « l'application
+  # CARREFOUR », site web…). Trouvée, l'enseigne devient la société.
+  known_companies:
+    - "Carrefour"
+    - "Marjane"
+    - "Aswak Assalam"
+    - "Acima"
+    - "Label'Vie"
+    - "BIM"
+    - "Auchan"
+    - "Leclerc"
+    - "Intermarché"
+    - "Lidl"
+    - "Aldi"
+    - "Monoprix"
+    - "Franprix"
+    - "Casino"
+    - "Super U"
+    - "Decathlon"
+    - "IKEA"
+    - "McDonald's"
+    - "KFC"
+    - "Starbucks"
+    - "Subway"
   # Formes juridiques : une ligne qui en contient une est le nom de la société.
   company_search_lines: 6
   company_suffixes:
@@ -106,6 +139,8 @@ extraction:
     - "TOTAL AMT PAYABLE"
     - "AMOUNT DUE"
     - "NET A PAYER"
+    - "TOTAL A PAYER"
+    - "A PAYER"
     - "NET TTC"
     - "TOTAL TTC"
     - "TOTAL INCL"
@@ -140,6 +175,9 @@ extraction:
     - "TOTAL GST"
     - "TOTAL TAX"
     - "TOTAL TVA"
+    - "TVA"
+    - "TYA"
+    - "ALIMENTAIRE"
   address_keywords:
     - "RUE"
     - "STREET"

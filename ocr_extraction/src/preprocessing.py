@@ -52,7 +52,7 @@ class Preprocessor:
             ValueError: Si l'image est vide.
         """
         self._validate(image)
-        current = image
+        current = self.upscale_small(image)
         if self.settings["grayscale"] or current.ndim == 3:
             current = self._gray(current)
         if self.settings["denoise"]:
@@ -62,6 +62,24 @@ class Preprocessor:
         if self.settings["binarize"]:
             current = self.binarize(current)
         return current
+
+    def upscale_small(self, image: np.ndarray) -> np.ndarray:
+        """Agrandit une image trop petite pour que l'OCR lise ses lettres."""
+        below = int(self.settings.get("upscale_below_pixels", 0) or 0)
+        pixels = image.shape[0] * image.shape[1]
+        if below <= 0 or pixels >= below:
+            return image
+        target = float(self.settings.get("upscale_target_pixels", below * 4))
+        factor = min(4.0, (target / pixels) ** 0.5)
+        if factor <= 1.0:
+            return image
+        LOGGER.info(
+            "Petite image (%sx%s) agrandie x%.1f pour l'OCR.",
+            image.shape[1],
+            image.shape[0],
+            factor,
+        )
+        return cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
 
     def pdf_to_images(self, path: str | Path) -> list[np.ndarray]:
         """Convertit chaque page PDF en image BGR.
@@ -110,9 +128,7 @@ class Preprocessor:
         """
         method = str(self.settings["binarize_method"]).lower()
         if method == "otsu":
-            _threshold, binary = cv2.threshold(
-                gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
-            )
+            _threshold, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             return binary
         if method == "adaptive":
             block = int(self.settings["adaptive_block_size"])
@@ -172,9 +188,7 @@ class Preprocessor:
             int(self.settings["canny_low"]),
             int(self.settings["canny_high"]),
         )
-        lines = cv2.HoughLines(
-            edges, 1, np.pi / 180.0, int(self.settings["hough_threshold"])
-        )
+        lines = cv2.HoughLines(edges, 1, np.pi / 180.0, int(self.settings["hough_threshold"]))
         if lines is not None and len(lines) >= 3:
             skews: list[float] = []
             limit = float(self.settings["max_deskew_degrees"])

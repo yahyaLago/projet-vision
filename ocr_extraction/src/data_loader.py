@@ -24,7 +24,18 @@ from src.utils import OcrLine, resolve_path
 
 LOGGER = logging.getLogger(__name__)
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+# .jfif/.jpe : JPEG enregistrés par Windows et les navigateurs ; .webp : photos web.
+IMAGE_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".jfif",
+    ".jpe",
+    ".png",
+    ".bmp",
+    ".tif",
+    ".tiff",
+    ".webp",
+}
 COMPANIES = (
     "ACME CORPORATION",
     "BOULANGERIE MARTIN",
@@ -87,9 +98,7 @@ class SampleDocument:
     extras: dict[str, str] = field(default_factory=dict)
 
 
-def make_synthetic_documents(
-    config: dict, count: int | None = None
-) -> list[SampleDocument]:
+def make_synthetic_documents(config: dict, count: int | None = None) -> list[SampleDocument]:
     """Fabrique des reçus texte dont la vérité terrain est connue.
 
     Args:
@@ -186,9 +195,7 @@ def split_documents(
         raise ValueError("Au moins deux documents sont necessaires pour un split.")
     rng = np.random.default_rng(int(config["project"]["seed"]))
     order = rng.permutation(len(documents))
-    cut = max(
-        1, int(round(len(documents) * (1.0 - float(config["classifier"]["test_size"]))))
-    )
+    cut = max(1, int(round(len(documents) * (1.0 - float(config["classifier"]["test_size"])))))
     cut = min(cut, len(documents) - 1)
     train = [documents[int(index)] for index in order[:cut]]
     test = [documents[int(index)] for index in order[cut:]]
@@ -273,9 +280,7 @@ def parse_box_file(path: Path) -> list[OcrLine]:
         ys = coords[1::2]
         left, right = min(xs), max(xs)
         top, bottom = min(ys), max(ys)
-        words.append(
-            (left, top, max(1, right - left), max(1, bottom - top), parts[8].strip())
-        )
+        words.append((left, top, max(1, right - left), max(1, bottom - top), parts[8].strip()))
     words.sort(key=lambda item: (item[1], item[0]))
     buckets: list[list[tuple[int, int, int, int, str]]] = []
     for word in words:
@@ -331,11 +336,7 @@ def label_sroie_lines(lines: list[OcrLine], truth: dict[str, str]) -> list[str]:
             labels.append("total")
         elif company and (folded in company or company in folded) and len(folded) >= 3:
             labels.append("company")
-        elif (
-            address
-            and _token_overlap(folded, address) >= 0.5
-            and len(folded.split()) >= 2
-        ):
+        elif address and _token_overlap(folded, address) >= 0.5 and len(folded.split()) >= 2:
             labels.append("address")
         else:
             labels.append("other")
@@ -435,10 +436,7 @@ def _sroie_splits(root: Path) -> list[Path]:
         candidates.extend(path for path in root.iterdir() if path.is_dir())
     found: list[Path] = []
     for candidate in candidates:
-        if (
-            candidate.is_dir()
-            and _child(candidate, ("entities", "entity", "key")) is not None
-        ):
+        if candidate.is_dir() and _child(candidate, ("entities", "entity", "key")) is not None:
             if candidate not in found:
                 found.append(candidate)
     return found
