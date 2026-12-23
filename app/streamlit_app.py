@@ -501,7 +501,10 @@ def face_page() -> None:
         st.error("Le traitement a échoué.")
         show_log(process)
         return
-    face_dashboard(outputs, f"{detector}_{tracker}", process)
+    if source_kind == "Photo":
+        photo_dashboard(outputs, f"{detector}_{tracker}", process)
+    else:
+        face_dashboard(outputs, f"{detector}_{tracker}", process)
     footer()
 
 
@@ -560,6 +563,35 @@ def on_screen_curve(trajectories: list[dict[str, str]]) -> dict[str, list[float]
         "Personnes à l'écran": [float(per_second[s]) for s in seconds],
     }
 
+
+
+def photo_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProcess) -> None:
+    """Résultat d'une photo : personnes détectées et image annotée.
+
+    Sur une seule image, temps de présence, courbe et retours n'ont pas de
+    sens : seuls le nombre de personnes et l'image annotée sont montrés.
+    """
+    people = [row for row in read_csv_rows(outputs / f"{stem}_people.csv") if row.get("counted") == "1"]
+    section("Résultat de la photo")
+    m1, m2, _spacer = st.columns([1, 1, 2])
+    kpi(m1, "Personnes sur la photo", len(people), "un numéro par visage")
+    timing = next(
+        (line for line in (process.stdout + process.stderr).splitlines() if "Temps moyen" in line), ""
+    )
+    kpi(m2, "Détecteur", stem.split("_")[0].upper(), "YuNet conseillé")
+    st.write("")
+    overlay = outputs / f"{stem}_overlay.png"
+    with st.container(border=True):
+        if overlay.is_file():
+            st.image(str(overlay), caption="Chaque cadre = une personne détectée", width="stretch")
+        if not people:
+            st.warning(
+                "Aucun visage trouvé. Visages de face, bien éclairés, pas trop loin ; "
+                "essayez le détecteur YuNet et une taille minimale de 0."
+            )
+    if timing:
+        st.caption(timing.split(" | ")[-1])
+    show_log(process)
 
 
 def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProcess) -> None:
@@ -866,10 +898,25 @@ def results_page() -> None:
         [
             ("Date", 0.95, ""),
             ("Total", 0.89, ""),
-            ("Société", 0.74, ""),
+            ("Société", 0.76, ""),
             ("Adresse", 0.54, "adresse complète mot pour mot"),
         ],
         "{:.0%}",
+    )
+    section("Tickets français générés : 12 tickets × 3 qualités")
+    bars(
+        [
+            ("Scan net", 1.0, "société, date, total, paiement : tous justes"),
+            ("Photo de téléphone", 1.0, "inclinaison, flou, éclairage inégal"),
+            ("Image WhatsApp : total", 0.92, "340 px de large, encre pâle, JPEG 25"),
+            ("Image WhatsApp : date", 0.83, "date laissée vide plutôt que fausse"),
+        ],
+        "{:.0%}",
+    )
+    st.caption(
+        "Tickets fabriqués avec leur vérité (scripts/make_test_receipts.py). Sur les "
+        "images WhatsApp, la date passe de 17 % à 83 % grâce à la réparation des chiffres "
+        "confondus avec 0, et le total est prouvé par « espèces − monnaie rendue »."
     )
     section("Limites connues")
     st.markdown(

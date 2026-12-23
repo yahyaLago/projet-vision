@@ -548,3 +548,36 @@ def test_identity_guard_ignores_one_odd_view() -> None:
     tracker._add_embedding(1, face_b, good)
     assert track.misses == 0
     assert tracker.identity_splits == 0
+
+
+# -- Photo seule -------------------------------------------------------------
+
+
+def test_single_photo_counts_every_face(tmp_path) -> None:
+    """Une photo de deux personnes donne 2, sans période d'essai à attendre."""
+    cv2 = pytest.importorskip("cv2")
+    from src.detection import create_detector
+    from src.inference import run_inference
+    from src.utils import resolve_path
+
+    config = load_config()
+    sample = resolve_path(config["paths"]["sample_image"])
+    if not sample.is_file():
+        pytest.skip("Image d'exemple absente (data/samples/lena.jpg).")
+    try:
+        create_detector("yunet", config)
+    except (FileNotFoundError, OSError) as exc:
+        pytest.skip(f"Modele YuNet indisponible hors ligne : {exc}")
+    face = cv2.imread(str(sample))
+    second = cv2.resize(cv2.flip(face, 1), None, fx=0.8, fy=0.8)
+    canvas = np.full((face.shape[0], face.shape[1] + second.shape[1] + 40, 3), 200, np.uint8)
+    canvas[:, : face.shape[1]] = face
+    canvas[60 : 60 + second.shape[0], face.shape[1] + 40 :] = second
+    photo = tmp_path / "deux.jpg"
+    cv2.imwrite(str(photo), canvas)
+    config["paths"]["outputs_dir"] = str(tmp_path / "out")
+    for source in (photo, tmp_path):  # une photo seule, puis un dossier de photos
+        result = run_inference(
+            config, source=str(source), detector_name="yunet", save=True, display=False
+        )
+        assert result.people_count == 2

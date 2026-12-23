@@ -148,3 +148,40 @@ def test_small_image_is_upscaled_large_one_untouched() -> None:
     assert preprocessor.upscale_small(small).shape[0] == 516 * 4
     large = np.zeros((1200, 800, 3), dtype=np.uint8)
     assert preprocessor.upscale_small(large) is large
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("67-12-2025 16:26 CAISSE 05", "2025-12-07"),  # 0 lu 6
+        ("23-92-2623 11:49", "2023-02-23"),  # 0 lu 9 et 6
+        ("07-49-2023 37:36", "2023-09-07"),  # 0 lu 4
+        ("13:02,2024 17:16", "2024-02-13"),  # séparateurs mélangés
+        ("13.21.2825 15:57", None),  # mois 01 ou 11 : ambigu, rien plutôt que faux
+    ],
+)
+def test_damaged_dates_are_repaired(line: str, expected: str | None) -> None:
+    fields = extract_fields(lines_from_text(f"MAGASIN\n{line}\nTOTAL 4,90"), load_config())
+    assert fields["date"].value == expected
+
+
+def test_year_out_of_range_is_rejected() -> None:
+    assert normalize_date("23/06/2923") is None
+
+
+def test_misread_cash_does_not_override_total_confirmed_by_items() -> None:
+    text = "\n".join(
+        [
+            "PAIN DE MIE 6,02",
+            "CHOCOLAT NOIR 31,53",
+            "TOTAL A PAYER 37,55 EUR",
+            "ESPECES 48,00",  # 40,00 mal lu
+            "A RENDRE 2,45",
+        ]
+    )
+    assert extract_fields(lines_from_text(text), load_config())["total"].value == "37.55"
+
+
+def test_brand_with_one_wrong_letter_and_address_is_not_company() -> None:
+    text = "45 BOULEVARD VOLTAIRE\n13001 MARSEILLE\nTOTAL 4,90\nA BIENTOT CHEZ LTDL"
+    assert extract_fields(lines_from_text(text), load_config())["company"].value == "Lidl"

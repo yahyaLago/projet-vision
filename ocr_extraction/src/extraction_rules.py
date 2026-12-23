@@ -277,7 +277,8 @@ PAYMENT_METHODS: tuple[tuple[str, str], ...] = (
 NOT_ITEM = re.compile(
     r"(?<![A-Z])(?:TOTAL|SUBTOTAL|SOUS[- ]?TOTAL|TVA|GST|SST|VAT|TAX|CHANGE|RENDU|"
     r"MONNAIE|CASH|ESPECES|CARD|CARTE|CB|VISA|MASTERCARD|ROUNDING|ARRONDI|"
-    r"AMOUNT|MONTANT|NET|PAYE|PAID|TENDER|BALANCE|REMISE|DISCOUNT|DISC)(?![A-Z])",
+    r"AMOUNT|MONTANT|NET|PAYE|PAID|TENDER|BALANCE|REMISE|DISCOUNT|DISC|"
+    r"RENDRE|PAYER|ARTICLES?|PAIEMENT|TTC)(?![A-Z])",
     re.IGNORECASE,
 )
 # Quantité : "2 x CROISSANT", "CROISSANT x2", "3x8.00" (3 à 8,00 l'unité).
@@ -386,6 +387,8 @@ def infer_day_first(lines: list[OcrLine], default: bool = True) -> tuple[bool, s
     for line in lines:
         for match in DATE_NUMERIC.finditer(line.text):
             first, second = int(match.group("day")), int(match.group("month"))
+            if first > 31 or second > 31:
+                continue  # « 07-49-2023 » : chiffre mal lu, pas un indice d'ordre
             if first > 12 >= second:
                 return True, f"date non ambigue dans le document ({match.group(0)})"
             if second > 12 >= first:
@@ -675,6 +678,14 @@ def _payment(lines: list[OcrLine]) -> tuple[str | None, str]:
         for line in lines:
             if _contains_keyword(_strip_accents(line.text.upper()), keyword):
                 return value, line.text
+    # Mot « Espèces » illisible : rendre de la monnaie prouve un paiement en
+    # espèces (« A RENDRE 14,31 », « RENDU », « MONNAIE »).
+    for line in lines:
+        folded = _strip_accents(line.text.upper())
+        if re.search(r"(?<![A-Z])(?:A RENDRE|RENDU|MONNAIE RENDUE)(?![A-Z])", folded) and (
+            _last_amount(line.text) is not None
+        ):
+            return "cash", line.text
     return None, ""
 
 
@@ -787,12 +798,27 @@ def _company(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
 
 
 def _known_company(lines: list[OcrLine], brands: list) -> tuple[str, str] | None:
-    """Enseigne connue citée n'importe où dans le ticket (mot entier)."""
+    """Enseigne connue citée n'importe où dans le ticket (mot entier).
+
+    Si aucune n'est écrite exactement, une enseigne d'un seul mot d'au moins
+    4 lettres est acceptée avec une lettre fausse (« LTDL » pour LIDL).
+    """
+    folded_lines = [_strip_accents(line.text.upper()) for line in lines]
     for brand in brands:
         folded_brand = _strip_accents(str(brand).upper())
-        for line in lines:
-            if _contains_keyword(_strip_accents(line.text.upper()), folded_brand):
+        for line, folded in zip(lines, folded_lines, strict=True):
+            if _contains_keyword(folded, folded_brand):
                 return str(brand), line.text
+    for brand in brands:
+        folded_brand = _strip_accents(str(brand).upper())
+        if " " in folded_brand or len(folded_brand) < 4:
+            continue
+        for line, folded in zip(lines, folded_lines, strict=True):
+            for word in re.findall(r"[A-Z0-9']+", folded):
+                if len(word) == len(folded_brand) and (
+                    sum(x != y for x, y in zip(word, folded_brand, strict=True)) == 1
+                ):
+                    return str(brand), line.text
     return None
 
 
@@ -806,11 +832,19 @@ def _company_by_case(lines: list[OcrLine], config: dict) -> tuple[str | None, st
     ratio = float(config["extraction"]["uppercase_ratio"])
     limit = int(config["extraction"]["company_max_lines"])
     chosen: list[str] = []
+    street_words = [
+        _strip_accents(str(item).upper()) for item in config["extraction"].get("address_keywords", [])
+    ]
     for line in lines:
         if len(chosen) >= limit:
             break
         if not _is_company_line(line.text, ratio):
             break
+        folded = _strip_accents(line.text.upper())
+        if ADDRESS_START.search(line.text) and any(
+            _contains_keyword(folded, word) for word in street_words
+        ):
+            break  # « 45 BOULEVARD VOLTAIRE » : déjà l'adresse
         chosen.append(line.text.strip())
     if not chosen:
         return None, ""
@@ -837,7 +871,47 @@ def _date(lines: list[OcrLine], day_first: bool) -> tuple[str | None, str]:
         iso = normalize_date(line.text, day_first=day_first)
         if iso:
             return iso, line.text
+    for line in lines:
+        iso = _repaired_date(line.text, day_first)
+        if iso:
+            return iso, line.text
     return None, ""
+
+
+# Chiffres que l'OCR lit à la place d'un 0 sur une image floue ou compressée.
+ZERO_LOOKALIKES = {"4": "0", "6": "0", "8": "0", "9": "0"}
+# Séparateurs mélangés acceptés ici seulement (« 13:02,2024 ») : la forme n'est
+# essayée que si aucune date valide n'a été trouvée.
+DATE_SHAPE = re.compile(r"(?<!\d)(\d{2})[-/.:,](\d{2})[-/.:,](\d{4})(?!\d)")
+
+
+def _repaired_date(text: str, day_first: bool) -> str | None:
+    """Date invalide réparée : « 67-12-2025 » -> 07/12/2025, « 23-92-2623 » -> 23/02/2023.
+
+    Seule une forme complète jj-mm-aaaa est essayée, et seuls les chiffres
+    souvent confondus avec 0 (6, 8, 9) sont remplacés, le moins possible.
+    """
+    match = DATE_SHAPE.search(text)
+    if match is None:
+        return None
+    if normalize_date(f"{match.group(1)}/{match.group(2)}/{match.group(3)}", day_first):
+        return normalize_date(f"{match.group(1)}/{match.group(2)}/{match.group(3)}", day_first)
+    digits = match.group(1) + match.group(2) + match.group(3)
+    positions = [index for index, digit in enumerate(digits) if digit in ZERO_LOOKALIKES]
+    best: tuple[int, str] | None = None
+    for mask in range(1, 1 << len(positions)):
+        chars = list(digits)
+        for bit, position in enumerate(positions):
+            if mask >> bit & 1:
+                chars[position] = "0"
+        candidate = "".join(chars)
+        iso = normalize_date(
+            f"{candidate[:2]}/{candidate[2:4]}/{candidate[4:]}", day_first=day_first
+        )
+        changes = bin(mask).count("1")
+        if iso and changes <= 2 and (best is None or changes < best[0]):
+            best = (changes, iso)
+    return None if best is None else best[1]
 
 
 # Une ligne qui contient l'un de ces mots n'appartient pas à l'adresse
@@ -972,6 +1046,78 @@ def _total(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
     Le montant retenu est le dernier de la ligne : sur ``TOTAL QTY 3
     TOTAL 12.50`` ou ``TOTAL INCL GST 6% 53.55``, c'est lui le total.
     """
+    line_total = _total_from_keywords(lines, config)
+    paid = _total_from_change(lines)
+    if paid is None:
+        return line_total
+    if line_total[0] is None:
+        return paid  # ligne du total illisible : le paiement la remplace
+    if abs(float(line_total[0]) - float(paid[0])) <= 0.10:
+        return line_total
+    # Les deux sources se contredisent : l'une est mal lue (« 365-69. » pour
+    # 35,69 sur la ligne du total, ou « 48,00 » pour 40,00 donnés en espèces).
+    # La somme des articles, troisième source, tranche ; sans elle, le
+    # paiement l'emporte (deux montants imprimés, rarement mal lus ensemble).
+    # Un sous-total (hors taxe) égale souvent la somme des articles sans être
+    # le total payé : seule une vraie ligne de total peut l'emporter ainsi.
+    weak = [str(item).upper() for item in config["extraction"]["total_keywords_weak"]]
+    folded = _strip_accents(line_total[1].upper())
+    if any(_contains_keyword(folded, keyword) for keyword in weak):
+        return paid
+    items, discounts = extract_items_and_discounts(lines)
+    tolerance = float(config["extraction"].get("consistency_tolerance", 0.05))
+    if len(items) >= 2:
+        for candidate in (line_total, paid):
+            if check_consistency(items, discounts, candidate[0], tolerance)["status"] == "ok":
+                return candidate
+    # Sans arbitre : on paie presque toujours en billets ronds (50,00 ; 20,00).
+    # Un montant donné qui n'est pas un multiple de 5 (« 48,00 », « 30,60 »)
+    # est sans doute mal lu : le total imprimé est gardé.
+    payment = _cash_and_change(lines)
+    if payment is not None and round(payment[0] * 100) % 500 == 0:
+        return paid
+    return line_total
+
+
+def confirmed_total(lines: list[OcrLine], config: dict) -> tuple[str, str] | None:
+    """Total prouvé par deux sources indépendantes, ou ``None``.
+
+    La ligne du total (``TOTAL A PAYER 35,69``) et le paiement (``Espèces
+    50,00`` moins ``A RENDRE 14,31``) donnent le même montant : une erreur de
+    lecture qui tomberait juste des deux côtés est très improbable.
+    """
+    amount, evidence = _total_from_keywords(lines, config)
+    paid = _total_from_change(lines)
+    if amount is None or paid is None:
+        return None
+    if abs(float(amount) - float(paid[0])) <= 0.011:
+        return amount, f"{evidence.strip()} = {paid[1]}"
+    if _one_digit_apart(amount, paid[0]):
+        # « 365-69. » lu pour 35,69 : un chiffre parasite sur la ligne du total,
+        # le calcul espèces - monnaie tranche.
+        return paid[0], f"{evidence.strip()} ~ {paid[1]}"
+    return None
+
+
+def _one_digit_apart(left: str, right: str) -> bool:
+    """Vrai si deux montants ne diffèrent que d'un chiffre (ajouté, ôté ou changé)."""
+    a = left.replace(".", "")
+    b = right.replace(".", "")
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
+    short, long = (a, b) if len(a) < len(b) else (b, a)
+    return any(long[:index] + long[index + 1 :] == short for index in range(len(long)))
+
+
+def line_total(lines: list[OcrLine], config: dict) -> str | None:
+    """Montant lu sur la ligne du total (sans le calcul espèces - monnaie)."""
+    return _total_from_keywords(lines, config)[0]
+
+
+def _total_from_keywords(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
+    """Total d'après les mots-clés (voir ``_total``)."""
     section = config["extraction"]
     strong = [str(item).upper() for item in section["total_keywords"]]
     weak = [str(item).upper() for item in section["total_keywords_weak"]]
@@ -998,11 +1144,6 @@ def _total(lines: list[OcrLine], config: dict) -> tuple[str | None, str]:
         candidate = (rank, -float(amount), amount, line.text)
         if best is None or candidate[:2] < best[:2]:
             best = candidate
-    paid = _total_from_change(lines)
-    if paid is not None and (best is None or abs(float(best[2]) - float(paid[0])) > 0.10):
-        # Le total lu manque ou contredit « espèces - monnaie rendue » : la
-        # ligne du total a été mal lue (« 365-69. » pour 35,69).
-        return paid
     if best is not None:
         return best[2], best[3]
     if fallback is not None:
@@ -1027,12 +1168,8 @@ def _ends_with_price(text: str) -> bool:
     return re.search(r"\d[.,]\d{2}\s*(?:[A-Z€$*]{1,3})?\s*$", text.strip()) is not None
 
 
-def _total_from_change(lines: list[OcrLine]) -> tuple[str, str] | None:
-    """Total déduit du paiement : montant donné en espèces moins la monnaie rendue.
-
-    ``Espèces 50,00`` et ``A RENDRE 14,31`` donnent 35,69. C'est une preuve
-    indépendante de la ligne du total, souvent abîmée par l'OCR.
-    """
+def _cash_and_change(lines: list[OcrLine]) -> tuple[float, float, str, str] | None:
+    """Montant donné en espèces et monnaie rendue, avec leurs lignes."""
     cash: float | None = None
     change: float | None = None
     cash_line = change_line = ""
@@ -1058,6 +1195,19 @@ def _total_from_change(lines: list[OcrLine]) -> tuple[str, str] | None:
         previous = (value, line.text)
     if cash is None or change is None or cash <= change:
         return None
+    return cash, change, cash_line, change_line
+
+
+def _total_from_change(lines: list[OcrLine]) -> tuple[str, str] | None:
+    """Total déduit du paiement : montant donné en espèces moins la monnaie rendue.
+
+    ``Espèces 50,00`` et ``A RENDRE 14,31`` donnent 35,69. C'est une preuve
+    indépendante de la ligne du total, souvent abîmée par l'OCR.
+    """
+    payment = _cash_and_change(lines)
+    if payment is None:
+        return None
+    cash, change, cash_line, change_line = payment
     total = round(cash - change, 2)
     return f"{total:.2f}", f"{cash_line.strip()} - {change_line.strip()}"
 
@@ -1142,7 +1292,12 @@ def _invoice(lines: list[OcrLine]) -> tuple[str | None, str]:
 
 
 def _safe_iso(year: int, month: int, day: int) -> str | None:
-    """Valide un calendrier grégorien et retourne la date ISO."""
+    """Valide un calendrier grégorien et retourne la date ISO.
+
+    Les années hors de 1990-2099 sont refusées : « 2923 » est un 0 lu 9.
+    """
+    if not 1990 <= year <= 2099:
+        return None
     try:
         return datetime(year, month, day).date().isoformat()
     except ValueError:

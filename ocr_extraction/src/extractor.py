@@ -33,10 +33,12 @@ from src.extraction_rules import (
 )
 from src.extraction_rules import (
     check_consistency,
+    confirmed_total,
     date_order,
     extract_extra_fields,
     extract_fields,
     extract_items_and_discounts,
+    line_total,
     normalize_date,
     normalize_text,
     repair_lines,
@@ -177,7 +179,81 @@ class InformationExtractor:
         engine = self._engine()
         prepared = self.preprocessor.apply(image) if engine.wants_preprocessing else image
         raw_text, lines = engine.extract(prepared, psm=psm)
-        return self.extract_lines(lines, source=source, mode=mode, raw_text=raw_text)
+        result = self.extract_lines(lines, source=source, mode=mode, raw_text=raw_text)
+        if engine.wants_preprocessing and self._should_reread(image, result, lines):
+            result = self._reread(image, result, lines, source, mode)
+        return result
+
+    def _should_reread(
+        self, image: np.ndarray, result: DocumentResult, lines: list[OcrLine]
+    ) -> bool:
+        """Relire l'image avec d'autres réglages ?
+
+        Oui si la relecture est active et que le total n'est pas prouvé (ni
+        articles = total, ni ligne du total = espèces - monnaie), quand il
+        manque ou que l'image est petite
+        (photo compressée : chaque réglage lit des chiffres différents).
+        """
+        settings = self.config["ocr"].get("reread", {})
+        if not settings.get("enabled", False) or not settings.get("variants"):
+            return False
+        if (result.checks or {}).get("status") == "ok":
+            return False  # articles = total : déjà prouvé
+        if confirmed_total(repair_lines(lines), self.config) is not None:
+            return False
+        return result.fields["total"].value is None or self.preprocessor.is_small(image)
+
+    def _reread(
+        self,
+        image: np.ndarray,
+        first: DocumentResult,
+        first_lines: list[OcrLine],
+        source: str,
+        mode: str | None,
+    ) -> DocumentResult:
+        """Relit l'image avec chaque réglage de ``ocr.reread.variants``.
+
+        1. Une relecture dont le total est prouvé (ligne du total = espèces -
+           monnaie rendue) est retenue ; on s'arrête là.
+        2. Sinon, le montant de la ligne du total le plus souvent lu l'emporte,
+           s'il est lu au moins deux fois.
+        3. Sinon, la première lecture est gardée.
+
+        Les champs que la lecture retenue n'a pas trouvés sont repris de la
+        première lecture.
+        """
+        engine = self._engine()
+        votes: dict[str, int] = {}
+        first_amount = line_total(repair_lines(first_lines), self.config)
+        if first_amount:
+            votes[first_amount] = 1
+        candidates: list[tuple[DocumentResult, str | None]] = []
+        for variant in self.config["ocr"]["reread"]["variants"]:
+            prepared = self.preprocessor.apply(
+                image,
+                factor=variant.get("scale"),
+                sharpen=bool(variant.get("sharpen", False)),
+            )
+            raw_text, lines = engine.extract(prepared, psm=variant.get("psm"))
+            repaired = repair_lines(lines)
+            proof = confirmed_total(repaired, self.config)
+            result = self.extract_lines(lines, source=source, mode=mode, raw_text=raw_text)
+            if proof is not None:
+                LOGGER.info("Relecture %s : total prouve %s (%s).", variant, proof[0], proof[1])
+                result.fields["total"] = ExtractedField("total", proof[0], 0.97, proof[1], "rules")
+                return _fill_missing(result, first)
+            amount = line_total(repaired, self.config)
+            if amount:
+                votes[amount] = votes.get(amount, 0) + 1
+            candidates.append((result, amount))
+        if votes:
+            best, count = max(votes.items(), key=lambda item: item[1])
+            if count >= 2 and best != first.fields["total"].value:
+                LOGGER.info("Relecture : total %s lu %s fois sur la ligne du total.", best, count)
+                for result, amount in candidates:
+                    if amount == best:
+                        return _fill_missing(result, first)
+        return first
 
     def extract_path(self, path: str | Path, mode: str | None = None) -> list[DocumentResult]:
         """Traite un fichier ou chaque document d'un dossier.
@@ -370,6 +446,15 @@ def _join_class(pairs: list[tuple[OcrLine, LinePrediction]]) -> ExtractedField:
     text = " ".join(line.text.strip() for line, _prediction in ordered)
     confidence = sum(prediction.confidence for _line, prediction in ordered) / len(ordered)
     return ExtractedField("address", text, confidence, ordered[0][0].text, "ml")
+
+
+def _fill_missing(result: DocumentResult, first: DocumentResult) -> DocumentResult:
+    """Complète une relecture avec les champs que seule la première a trouvés."""
+    for name, field in first.fields.items():
+        current = result.fields.get(name)
+        if field.value not in (None, "") and (current is None or current.value in (None, "")):
+            result.fields[name] = field
+    return result
 
 
 def _drop_implausible(fields: dict[str, ExtractedField], config: dict) -> dict[str, ExtractedField]:

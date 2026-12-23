@@ -39,11 +39,16 @@ class Preprocessor:
         self.config = config
         self.settings = config["preprocessing"]
 
-    def apply(self, image: np.ndarray) -> np.ndarray:
+    def apply(
+        self, image: np.ndarray, factor: float | None = None, sharpen: bool = False
+    ) -> np.ndarray:
         """Prétraite une page.
 
         Args:
             image: Image BGR ou gris.
+            factor: Facteur d'agrandissement imposé à une petite image (relecture
+                avec un autre réglage). ``None`` : facteur calculé.
+            sharpen: Renforce les contours (masque flou) avant l'OCR.
 
         Returns:
             Image ``uint8`` à un canal, binarisée si l'option est active.
@@ -52,25 +57,34 @@ class Preprocessor:
             ValueError: Si l'image est vide.
         """
         self._validate(image)
-        current = self.upscale_small(image)
+        current = self.upscale_small(image, factor)
         if self.settings["grayscale"] or current.ndim == 3:
             current = self._gray(current)
         if self.settings["denoise"]:
             current = self._denoise(current)
+        if sharpen:
+            blurred = cv2.GaussianBlur(current, (0, 0), 3)
+            current = cv2.addWeighted(current, 1.8, blurred, -0.8, 0)
         if self.settings["deskew"]:
             current, _angle = self.deskew(current)
         if self.settings["binarize"]:
             current = self.binarize(current)
         return current
 
-    def upscale_small(self, image: np.ndarray) -> np.ndarray:
+    def is_small(self, image: np.ndarray) -> bool:
+        """Vrai si l'image est assez petite pour être agrandie avant l'OCR."""
+        below = int(self.settings.get("upscale_below_pixels", 0) or 0)
+        return below > 0 and image.shape[0] * image.shape[1] < below
+
+    def upscale_small(self, image: np.ndarray, factor: float | None = None) -> np.ndarray:
         """Agrandit une image trop petite pour que l'OCR lise ses lettres."""
+        if not self.is_small(image):
+            return image
         below = int(self.settings.get("upscale_below_pixels", 0) or 0)
         pixels = image.shape[0] * image.shape[1]
-        if below <= 0 or pixels >= below:
-            return image
-        target = float(self.settings.get("upscale_target_pixels", below * 4))
-        factor = min(4.0, (target / pixels) ** 0.5)
+        if factor is None:
+            target = float(self.settings.get("upscale_target_pixels", below * 4))
+            factor = min(4.0, (target / pixels) ** 0.5)
         if factor <= 1.0:
             return image
         LOGGER.info(

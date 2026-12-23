@@ -30,7 +30,7 @@ from src.utils import BBox, download_file, resolve_path
 LOGGER = logging.getLogger(__name__)
 
 VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".wmv"}
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".bmp", ".webp"}
 
 
 @dataclass
@@ -148,8 +148,8 @@ def open_source(source: str, config: dict, max_frames: int = 0) -> FrameSource:
     """Ouvre une webcam, une vidéo, un dossier ou la séquence synthétique.
 
     Args:
-        source: ``synthetic``, indice de webcam (``"0"``), chemin vidéo
-            ou dossier d'images.
+        source: ``synthetic``, indice de webcam (``"0"``), chemin vidéo,
+            photo seule ou dossier d'images.
         config: Configuration complète.
         max_frames: Limite de frames. 0 reprend ``inference.max_frames``.
 
@@ -190,6 +190,14 @@ def open_source(source: str, config: dict, max_frames: int = 0) -> FrameSource:
     if path.is_dir():
         frames = load_image_directory(path)
         fps = float(config["inference"]["output_video_fps"])
+        return FrameSource(frames=frames, max_frames=limit, fps=fps, name=str(path))
+
+    if path.suffix.lower() in IMAGE_EXTENSIONS:
+        image = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None or image.size == 0:
+            raise ValueError(f"Image illisible : {path}")
+        fps = float(config["inference"]["output_video_fps"])
+        frames = [FrameItem(index=0, image=image, ground_truth=[], name=path.name)]
         return FrameSource(frames=frames, max_frames=limit, fps=fps, name=str(path))
 
     if path.suffix.lower() not in VIDEO_EXTENSIONS:

@@ -18,5 +18,9 @@ ocr_extraction/outputs/**
 
 # Jeux de données volumineux (à télécharger, non versionnés)
 data/
+# Tickets de test générés (images synthétiques, sans donnée personnelle) : versionnés.
+!ocr_extraction/data/
+ocr_extraction/data/*
+!ocr_extraction/data/test_receipts/
 *.caffemodel
 *.mp4

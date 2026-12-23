@@ -36,7 +36,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from src.data_loader import open_source
+from src.data_loader import IMAGE_EXTENSIONS, open_source
 from src.detection import create_detector
 from src.diagnostics import MissDiagnosis
 from src.preprocessing import Preprocessor
@@ -135,6 +135,21 @@ def run_inference(
         config = {
             **config,
             "tracking": {**config["tracking"], "redetect_every": redetect_every},
+        }
+
+    if _is_still_source(source_name):
+        # Photo(s) : une seule image par scène. La période d'essai (late_window
+        # images avant de recevoir un numéro) et le minimum de count_min_frames
+        # images ne peuvent jamais être atteints : chaque visage détecté est
+        # donc numéroté et compté tout de suite.
+        LOGGER.info("Source photo : chaque visage detecte est compte directement.")
+        config = {
+            **config,
+            "tracking": {
+                **config["tracking"],
+                "reid": {**config["tracking"].get("reid", {}), "late_window": 0},
+            },
+            "inference": {**config["inference"], "count_min_frames": 1},
         }
 
     preprocessor = Preprocessor(config)
@@ -352,6 +367,14 @@ def _log_timings(result: InferenceResult, detections_run: int) -> None:
     )
 
 
+def _is_still_source(source: str) -> bool:
+    """Vrai pour une photo ou un dossier de photos (pas une vidéo ni une webcam)."""
+    if str(source).isdigit() or str(source) == "synthetic":
+        return False
+    path = Path(source)
+    return path.is_dir() or path.suffix.lower() in IMAGE_EXTENSIONS
+
+
 def count_people(tracks: list[Track], min_frames: int = 1) -> int:
     """Compte les personnes distinctes.
 
@@ -433,7 +456,7 @@ def _draw(
             p1 = (int(round(start[1])), int(round(start[2])))
             p2 = (int(round(end[1])), int(round(end[2])))
             cv2.line(canvas, p1, p2, trail, max(1, thickness - 1))
-    parts = [f"FPS {fps:.1f}"]
+    parts = [f"FPS {fps:.1f}"] if fps >= 0.05 else []
     if people is not None:
         on_screen = sum(1 for track in tracks if track.alive)
         parts += [f"A l'ecran {on_screen}", f"Personnes vues {people}"]

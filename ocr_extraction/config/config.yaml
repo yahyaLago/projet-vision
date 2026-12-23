@@ -54,6 +54,19 @@ ocr:
   psm: 6
   oem: 3
   min_confidence: 40
+  # Relecture d'une image dont le total n'est pas prouvé (ligne du total =
+  # espèces - monnaie rendue), quand le total manque ou que l'image est petite.
+  # Chaque réglage relit l'image ; le premier qui prouve le total est retenu.
+  # scale : agrandissement imposé (petites images seulement) ; sharpen :
+  # contours renforcés ; psm : découpage de Tesseract (4 = colonnes, 6 = bloc).
+  # Mesuré sur un ticket de 387 x 516 : 36,69 lu au premier passage, 35,69
+  # prouvé (50,00 - 14,31) à la première relecture.
+  reread:
+    enabled: true
+    variants:
+      - {scale: 3, sharpen: false, psm: 6}
+      - {scale: 4, sharpen: true, psm: 4}
+      - {scale: 3, sharpen: true, psm: 6}
   # Moteur OCR : "tesseract" (défaut) ou "easyocr" (optionnel, réseau de
   # neurones, plus robuste sur les tickets froissés : pip install easyocr).
   engine: "tesseract"

@@ -1,0 +1,218 @@
+{
+  "ticket_00_scan.jpg": {
+    "company": "Carrefour",
+    "date": "2023-02-21",
+    "total": "24.15",
+    "payment_method": "cash"
+  },
+  "ticket_00_photo.jpg": {
+    "company": "Carrefour",
+    "date": "2023-02-21",
+    "total": "24.15",
+    "payment_method": "cash"
+  },
+  "ticket_00_whatsapp.jpg": {
+    "company": "Carrefour",
+    "date": "2023-02-21",
+    "total": "24.15",
+    "payment_method": "cash"
+  },
+  "ticket_01_scan.jpg": {
+    "company": "Marjane",
+    "date": "2025-12-07",
+    "total": "27.60",
+    "payment_method": "card"
+  },
+  "ticket_01_photo.jpg": {
+    "company": "Marjane",
+    "date": "2025-12-07",
+    "total": "27.60",
+    "payment_method": "card"
+  },
+  "ticket_01_whatsapp.jpg": {
+    "company": "Marjane",
+    "date": "2025-12-07",
+    "total": "27.60",
+    "payment_method": "card"
+  },
+  "ticket_02_scan.jpg": {
+    "company": "Auchan",
+    "date": "2024-02-13",
+    "total": "23.50",
+    "payment_method": "cash"
+  },
+  "ticket_02_photo.jpg": {
+    "company": "Auchan",
+    "date": "2024-02-13",
+    "total": "23.50",
+    "payment_method": "cash"
+  },
+  "ticket_02_whatsapp.jpg": {
+    "company": "Auchan",
+    "date": "2024-02-13",
+    "total": "23.50",
+    "payment_method": "cash"
+  },
+  "ticket_03_scan.jpg": {
+    "company": "Lidl",
+    "date": "2023-02-23",
+    "total": "24.19",
+    "payment_method": "card"
+  },
+  "ticket_03_photo.jpg": {
+    "company": "Lidl",
+    "date": "2023-02-23",
+    "total": "24.19",
+    "payment_method": "card"
+  },
+  "ticket_03_whatsapp.jpg": {
+    "company": "Lidl",
+    "date": "2023-02-23",
+    "total": "24.19",
+    "payment_method": "card"
+  },
+  "ticket_04_scan.jpg": {
+    "company": "Monoprix",
+    "date": "2025-03-21",
+    "total": "36.44",
+    "payment_method": "cash"
+  },
+  "ticket_04_photo.jpg": {
+    "company": "Monoprix",
+    "date": "2025-03-21",
+    "total": "36.44",
+    "payment_method": "cash"
+  },
+  "ticket_04_whatsapp.jpg": {
+    "company": "Monoprix",
+    "date": "2025-03-21",
+    "total": "36.44",
+    "payment_method": "cash"
+  },
+  "ticket_05_scan.jpg": {
+    "company": "BIM",
+    "date": "2023-06-23",
+    "total": "45.29",
+    "payment_method": "card"
+  },
+  "ticket_05_photo.jpg": {
+    "company": "BIM",
+    "date": "2023-06-23",
+    "total": "45.29",
+    "payment_method": "card"
+  },
+  "ticket_05_whatsapp.jpg": {
+    "company": "BIM",
+    "date": "2023-06-23",
+    "total": "45.29",
+    "payment_method": "card"
+  },
+  "ticket_06_scan.jpg": {
+    "company": "Carrefour",
+    "date": "2025-03-04",
+    "total": "42.68",
+    "payment_method": "cash"
+  },
+  "ticket_06_photo.jpg": {
+    "company": "Carrefour",
+    "date": "2025-03-04",
+    "total": "42.68",
+    "payment_method": "cash"
+  },
+  "ticket_06_whatsapp.jpg": {
+    "company": "Carrefour",
+    "date": "2025-03-04",
+    "total": "42.68",
+    "payment_method": "cash"
+  },
+  "ticket_07_scan.jpg": {
+    "company": "Marjane",
+    "date": "2023-08-06",
+    "total": "42.66",
+    "payment_method": "card"
+  },
+  "ticket_07_photo.jpg": {
+    "company": "Marjane",
+    "date": "2023-08-06",
+    "total": "42.66",
+    "payment_method": "card"
+  },
+  "ticket_07_whatsapp.jpg": {
+    "company": "Marjane",
+    "date": "2023-08-06",
+    "total": "42.66",
+    "payment_method": "card"
+  },
+  "ticket_08_scan.jpg": {
+    "company": "Auchan",
+    "date": "2023-05-27",
+    "total": "37.55",
+    "payment_method": "cash"
+  },
+  "ticket_08_photo.jpg": {
+    "company": "Auchan",
+    "date": "2023-05-27",
+    "total": "37.55",
+    "payment_method": "cash"
+  },
+  "ticket_08_whatsapp.jpg": {
+    "company": "Auchan",
+    "date": "2023-05-27",
+    "total": "37.55",
+    "payment_method": "cash"
+  },
+  "ticket_09_scan.jpg": {
+    "company": "Lidl",
+    "date": "2025-11-13",
+    "total": "36.97",
+    "payment_method": "card"
+  },
+  "ticket_09_photo.jpg": {
+    "company": "Lidl",
+    "date": "2025-11-13",
+    "total": "36.97",
+    "payment_method": "card"
+  },
+  "ticket_09_whatsapp.jpg": {
+    "company": "Lidl",
+    "date": "2025-11-13",
+    "total": "36.97",
+    "payment_method": "card"
+  },
+  "ticket_10_scan.jpg": {
+    "company": "Monoprix",
+    "date": "2023-09-07",
+    "total": "31.39",
+    "payment_method": "cash"
+  },
+  "ticket_10_photo.jpg": {
+    "company": "Monoprix",
+    "date": "2023-09-07",
+    "total": "31.39",
+    "payment_method": "cash"
+  },
+  "ticket_10_whatsapp.jpg": {
+    "company": "Monoprix",
+    "date": "2023-09-07",
+    "total": "31.39",
+    "payment_method": "cash"
+  },
+  "ticket_11_scan.jpg": {
+    "company": "BIM",
+    "date": "2023-02-11",
+    "total": "41.95",
+    "payment_method": "card"
+  },
+  "ticket_11_photo.jpg": {
+    "company": "BIM",
+    "date": "2023-02-11",
+    "total": "41.95",
+    "payment_method": "card"
+  },
+  "ticket_11_whatsapp.jpg": {
+    "company": "BIM",
+    "date": "2023-02-11",
+    "total": "41.95",
+    "payment_method": "card"
+  }
+}

@@ -274,6 +274,35 @@ Si le contrôle passe, le total et les articles se confirment : la confiance du 
 monte à 0,98. Sinon, le ticket est signalé (`ecart`), sans rien changer : un écart ne
 dit pas *lequel* des deux est faux.
 
+### Petites images et total prouvé par le calcul
+
+Une photo renvoyée par une messagerie fait souvent moins de 400 pixels de large :
+les lettres y font 8 pixels, Tesseract en veut 20 à 30, et il ne lit presque rien.
+
+1. **Agrandissement** : une image de moins de `preprocessing.upscale_below_pixels`
+   (250 000) pixels est agrandie, au plus 4 fois. Aucune image SROIE n'est concernée.
+2. **Trois sources pour le total** : la ligne du total (`TOTAL A PAYER 35,69`), le
+   paiement (`ESPECES 50,00` − `A RENDRE 14,31` = 35,69) et la somme des articles.
+   Si les deux premières se contredisent, la somme des articles tranche ; une ligne
+   de **sous-total** ne peut pas l'emporter ainsi (hors taxe, elle égale souvent les
+   articles sans être le montant payé).
+3. **Relecture** (`ocr.reread`) : si le total n'est prouvé ni par les articles ni par
+   le paiement, et qu'il manque ou que l'image est petite, l'image est relue avec
+   d'autres réglages (agrandissement ×3 ou ×4, contours renforcés, découpage psm 4
+   ou 6). La première relecture où la ligne du total et le paiement concordent est
+   retenue ; un seul chiffre parasite est toléré (`365-69.` pour 35,69). Sinon, le
+   montant le plus souvent lu l'emporte s'il l'est au moins deux fois.
+4. **Dates abîmées** : années hors 1990-2099 refusées (`2923`) ; une date invalide
+   est réparée en remplaçant les chiffres confondus avec 0 (4, 6, 8, 9), deux au
+   plus : `67-12-2025` → 07/12/2025. Si deux réparations sont possibles
+   (`13.21.2025` : mois 01 ou 11), rien n'est proposé plutôt qu'une date fausse.
+5. **Enseignes connues** (`extraction.known_companies`) cherchées dans tout le
+   ticket, avec une lettre fausse tolérée (`LTDL` → Lidl), et « monnaie rendue »
+   ⇒ paiement en espèces.
+
+Sur un vrai ticket Carrefour de 387 × 516 pixels (photo WhatsApp), on passe de
+« rien » à la fiche complète : Carrefour, 13/12/2023, 35,69 €, TVA 1,61, espèces.
+
 ### Ordre jour/mois des dates
 
 `04/05/2024` est le 4 mai en France et le 5 avril aux États-Unis. Le programme décide
@@ -402,6 +431,27 @@ Taux d'erreur de lecture de Tesseract sur ces photos (sans binarisation) : CER �
 WER ≈ 0,80 (`outputs/evaluation/ocr_quality.csv`). Ces taux sont pessimistes : ils
 comparent le texte ligne à ligne et pénalisent un ordre de lignes différent de celui
 de l'annotation, même quand les mots sont bien lus.
+
+### Tickets français générés (photo, image compressée)
+
+`scripts/make_test_receipts.py` fabrique 12 tickets français (6 enseignes, 3 formats
+de date, espèces ou carte) en trois qualités : **scan** net, **photo** de téléphone
+(inclinaison, flou, éclairage inégal, JPEG 70) et **whatsapp** (340 pixels de large,
+encre pâlie, JPEG 25). Les images et la vérité (`verite.json`) sont dans
+`data/test_receipts`. `scripts/score_test_receipts.py` les lit et compare :
+
+| Qualité | Société | Date | Total | Paiement | Secondes par ticket |
+| --- | --- | --- | --- | --- | --- |
+| scan | 100 % | 100 % | 100 % | 100 % | 3,4 |
+| photo | 100 % | 100 % | 100 % | 100 % | 4,4 |
+| whatsapp | 100 % | 83 % | 92 % | 100 % | 19 (relectures) |
+
+Erreurs restantes (whatsapp) : un total lu `23,58` pour 23,50 (le 0 est vraiment
+illisible), et deux dates laissées vides plutôt que fausses (`13.21.2825` : mois 01
+ou 11 ?). Avant ces améliorations, sur les mêmes images whatsapp : société 83 %,
+date 17 %, total 83 %.
+
+`tests/test_receipts_ocr.py` en lit quatre à chaque lancement des tests.
 
 ### Corpus synthétique
 
