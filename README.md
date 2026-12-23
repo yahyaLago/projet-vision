@@ -194,12 +194,15 @@ Détails, format du JSON et résultats : [`ocr_extraction/README.md`](ocr_extrac
 streamlit run app/streamlit_app.py
 ```
 
-Deux onglets dans le navigateur :
+Quatre pages, choisies dans la barre en haut (thème sombre défini dans
+`.streamlit/config.toml`) :
 
-| Onglet | Ce qu'on peut faire |
+| Page | Ce qu'on peut faire |
 | --- | --- |
-| **Clients : comptage et suivi** | Choisir la source : **webcam en direct** (une fenêtre s'ouvre sur le PC, `q` pour arrêter), vidéo envoyée, séquence de démo ou photo. Réglages : détecteur, tracker, fréquence de détection, **taille minimale d'un visage** (ignorer le fond d'une salle). Résultat, un **tableau de bord** : personnes distinctes, **présence moyenne**, maximum de personnes en même temps, retours reconnus ; **présence par personne** (arrivée, départ, durée, nombre de passages) ; **courbe des personnes à l'écran** seconde par seconde ; aperçu animé, trajectoires, temps de calcul, téléchargement de la vidéo et des CSV. |
-| **Tickets : lecture (OCR)** | Déposer une image ou un PDF, choisir la méthode et le moteur OCR. Résultat : la fiche extraite (avec la confiance et la ligne source de chaque champ), la liste des articles, le texte lu, et le JSON à télécharger. |
+| **Accueil** | Présentation du projet, chiffres clés mesurés, schéma des deux chaînes de traitement, aperçus. |
+| **Clients** | Choisir la source : **webcam en direct** (une fenêtre s'ouvre sur le PC, `q` pour arrêter), vidéo envoyée, séquence de démo ou photo. Réglages : détecteur, tracker, fréquence de détection, **taille minimale d'un visage** (ignorer le fond d'une salle). Résultat, un **tableau de bord** : personnes distinctes, **présence moyenne**, maximum de personnes en même temps, retours reconnus ; **présence par personne** (arrivée, départ, durée, nombre de passages) ; **courbe des personnes à l'écran** seconde par seconde ; aperçu animé, trajectoires, temps de calcul, téléchargement de la vidéo et des CSV. |
+| **Tickets** | Déposer une image ou un PDF (méthode et moteur OCR dans « Réglages avancés »). Résultat : le **total** en grand, un badge de cohérence (articles = total), une tuile par champ avec une **barre de confiance** (vert, orange, rouge) et la ligne source, la liste des articles, le texte lu, et le JSON à télécharger. |
+| **Résultats** | Mesures sur données réelles : IDF1/MOTA du suivi, apport de chaque composant (barres), exactitude de l'OCR par champ sur SROIE, limites et vie privée. |
 
 ![Interface](docs/images/interface.png)
 
@@ -400,7 +403,7 @@ projet-vision/
 ├── requirements.txt             ← installe tout le projet
 ├── .github/workflows/tests.yml  ← tests automatiques sur GitHub
 ├── app/
-│   └── streamlit_app.py         ← interface web (2 onglets)
+│   └── streamlit_app.py         ← interface web (4 pages)
 ├── docs/images/                 ← images de ce README
 ├── face_tracking/               ← application 1 : suivi de visages
 │   ├── main.py                  ← point d'entrée en ligne de commande

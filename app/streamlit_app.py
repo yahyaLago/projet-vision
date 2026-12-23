@@ -4,13 +4,17 @@ Lancement, depuis la racine du dépôt :
 
     streamlit run app/streamlit_app.py
 
-Le navigateur s'ouvre sur http://localhost:8501 avec deux onglets :
+Le navigateur s'ouvre sur http://localhost:8501. Quatre pages, en haut :
 
-- **Suivi de visages** : vidéo envoyée, photo prise avec la webcam, ou
-  séquence de démonstration. Affiche l'aperçu animé, le nombre de personnes,
-  les trajectoires et le temps de calcul par étape.
-- **Lecture de tickets (OCR)** : image ou PDF d'un reçu. Affiche la fiche
-  extraite (société, date, total, TVA, paiement, articles) et le texte lu.
+- **Accueil** : présentation, chiffres clés, schéma des deux chaînes de traitement.
+- **Clients** : webcam en direct, vidéo, photo ou démonstration. Tableau de
+  bord : personnes distinctes, temps de présence, courbe, vidéo annotée.
+- **Tickets** : image ou PDF d'un reçu. Fiche extraite (société, date, total,
+  TVA, paiement, articles) avec une barre de confiance par champ.
+- **Résultats** : mesures sur données réelles annotées et limites.
+
+Le thème sombre est dans ``.streamlit/config.toml`` (racine du dépôt), le
+reste du style dans la constante ``CSS``.
 
 Pourquoi des sous-processus ? Les deux applications ont chacune un paquet
 nommé ``src`` ; les importer dans le même processus Python les ferait
@@ -26,6 +30,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -120,6 +125,174 @@ def video_to_gif(video: Path, gif: Path, max_frames: int = 150, width: int = 480
     return gif
 
 
+
+
+# ---------------------------------------------------------------------------
+# Style : thème sombre, cartes, bandeau (CSS injecté une fois par page)
+# ---------------------------------------------------------------------------
+
+CSS = """
+<style>
+:root {
+  --accent: #7C5CFF; --accent2: #22D3EE; --card: #121A2E; --card2: #0F1627;
+  --border: rgba(148, 163, 184, .16); --muted: #94A3B8; --ok: #34D399;
+  --warn: #FBBF24; --bad: #F87171;
+}
+.block-container { padding-top: 3.2rem; max-width: 1280px; }
+h1, h2, h3 { letter-spacing: -.01em; }
+.hero {
+  position: relative; overflow: hidden; border-radius: 22px; padding: 2.2rem 2.4rem;
+  background: linear-gradient(135deg, #1E1B4B 0%, #312E81 48%, #0E7490 100%);
+  border: 1px solid rgba(255,255,255,.10); margin-bottom: 1.4rem;
+  box-shadow: 0 20px 50px -25px rgba(124, 92, 255, .55);
+}
+.hero::after {
+  content: ""; position: absolute; right: -80px; top: -80px; width: 320px; height: 320px;
+  border-radius: 50%; background: radial-gradient(circle, rgba(34,211,238,.35), transparent 65%);
+}
+.hero .kicker { text-transform: uppercase; letter-spacing: .14em; font-size: .78rem;
+  color: #C7D2FE; font-weight: 700; }
+.hero h1 { color: #fff; font-size: 2.35rem; font-weight: 800; margin: .3rem 0 .5rem; padding: 0; }
+.hero p { color: #E0E7FF; font-size: 1.05rem; max-width: 760px; margin: 0; }
+.hero.small { padding: 1.4rem 1.8rem; }
+.hero.small h1 { font-size: 1.75rem; }
+.chip { display: inline-block; padding: .28rem .75rem; border-radius: 999px; font-size: .8rem;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22); color: #fff;
+  margin: .9rem .45rem 0 0; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+  padding: 1.25rem 1.35rem; height: 100%; }
+.card h3 { margin: .2rem 0 .4rem; font-size: 1.15rem; }
+.card p, .card li { color: #CBD5E1; font-size: .95rem; }
+.card .icon { font-size: 1.6rem; width: 46px; height: 46px; border-radius: 12px; display: flex;
+  align-items: center; justify-content: center;
+  background: linear-gradient(135deg, rgba(124,92,255,.35), rgba(34,211,238,.25)); }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+  padding: 1rem 1.15rem; height: 100%; }
+.kpi .l { color: var(--muted); font-size: .74rem; text-transform: uppercase;
+  letter-spacing: .08em; font-weight: 700; }
+.kpi .v { font-size: 2rem; font-weight: 800; line-height: 1.2; margin-top: .2rem;
+  background: linear-gradient(90deg, #A78BFA, var(--accent2)); -webkit-background-clip: text;
+  background-clip: text; color: transparent; }
+.kpi .s { color: var(--muted); font-size: .82rem; margin-top: .15rem; }
+.steps { display: flex; gap: .6rem; flex-wrap: wrap; margin: .3rem 0 .6rem; }
+.step { flex: 1 1 140px; background: var(--card2); border: 1px solid var(--border);
+  border-radius: 14px; padding: .75rem .85rem; }
+.step b { display: inline-flex; width: 24px; height: 24px; border-radius: 50%;
+  align-items: center; justify-content: center; font-size: .8rem; margin-right: .35rem;
+  background: var(--accent); color: #fff; }
+.step span { color: #CBD5E1; font-size: .86rem; display: block; margin-top: .35rem; }
+.section { font-size: 1.15rem; font-weight: 700; margin: 1.3rem 0 .6rem; display: flex;
+  align-items: center; gap: .5rem; }
+.section::before { content: ""; width: 6px; height: 20px; border-radius: 3px;
+  background: linear-gradient(180deg, var(--accent), var(--accent2)); }
+.field { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: .75rem .9rem; margin-bottom: .6rem; }
+.field .l { color: var(--muted); font-size: .72rem; text-transform: uppercase;
+  letter-spacing: .08em; font-weight: 700; }
+.field .v { font-size: 1.15rem; font-weight: 700; margin: .15rem 0 .35rem; word-break: break-word; }
+.field .v.empty { color: #64748B; font-weight: 500; }
+.field .e { color: #64748B; font-size: .75rem; font-family: ui-monospace, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 6px; border-radius: 3px; background: rgba(148,163,184,.18); overflow: hidden; }
+.bar > div { height: 100%; border-radius: 3px; }
+.total { background: linear-gradient(135deg, rgba(124,92,255,.25), rgba(34,211,238,.18));
+  border: 1px solid rgba(124,92,255,.45); border-radius: 18px; padding: 1rem 1.2rem;
+  margin-bottom: .8rem; }
+.total .l { color: #C7D2FE; font-size: .78rem; text-transform: uppercase; letter-spacing: .1em;
+  font-weight: 700; }
+.total .v { font-size: 2.4rem; font-weight: 800; color: #fff; }
+.badge { display: inline-block; padding: .3rem .7rem; border-radius: 999px; font-size: .82rem;
+  font-weight: 700; margin: .2rem 0 .8rem; }
+.badge.ok { background: rgba(52,211,153,.15); color: var(--ok); border: 1px solid rgba(52,211,153,.4); }
+.badge.warn { background: rgba(251,191,36,.12); color: var(--warn); border: 1px solid rgba(251,191,36,.4); }
+.badge.none { background: rgba(148,163,184,.12); color: var(--muted); border: 1px solid var(--border); }
+button[data-testid="stBaseButton-primary"] {
+  background: linear-gradient(90deg, #7C5CFF, #06B6D4); border: 0; font-weight: 700;
+  box-shadow: 0 8px 24px -10px rgba(124,92,255,.8);
+}
+button[data-testid="stBaseButton-primary"]:hover { filter: brightness(1.1); }
+div[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 18px; }
+[data-testid="stFileUploaderDropzone"] { border: 1.5px dashed rgba(124,92,255,.55);
+  background: rgba(124,92,255,.06); }
+.hbar { display: grid; grid-template-columns: 260px 1fr 70px; gap: .9rem; align-items: center;
+  padding: .45rem 0; }
+.hbar .n { font-weight: 600; } .hbar .n small { display: block; color: var(--muted);
+  font-weight: 400; font-size: .78rem; }
+.hbar .t { height: 12px; border-radius: 6px; background: rgba(148,163,184,.15); overflow: hidden; }
+.hbar .t > div { height: 100%; border-radius: 6px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+.hbar .x { font-weight: 800; text-align: right; font-size: 1.05rem; }
+.foot { color: #64748B; font-size: .8rem; text-align: center; margin-top: 2.5rem; }
+</style>
+"""
+
+
+def inject_css() -> None:
+    """Applique la feuille de style de l'interface."""
+    st.markdown(CSS, unsafe_allow_html=True)
+
+
+def hero(kicker: str, title: str, text: str, chips: list[str] | None = None, small: bool = False) -> None:
+    """Bandeau dégradé en haut de page."""
+    chips_html = "".join(f'<span class="chip">{escape(chip)}</span>' for chip in chips or [])
+    st.markdown(
+        f'<div class="hero{" small" if small else ""}"><div class="kicker">{escape(kicker)}</div>'
+        f"<h1>{escape(title)}</h1><p>{text}</p>{chips_html}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def section(title: str) -> None:
+    """Titre de section avec liseré coloré."""
+    st.markdown(f'<div class="section">{escape(title)}</div>', unsafe_allow_html=True)
+
+
+def kpi(column, label: str, value: object, sub: str = "") -> None:
+    """Carte de chiffre clé."""
+    column.markdown(
+        f'<div class="kpi"><div class="l">{escape(label)}</div>'
+        f'<div class="v">{escape(str(value))}</div><div class="s">{escape(sub)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def card(column, icon: str, title: str, body: str) -> None:
+    """Carte de présentation (le corps peut contenir du HTML simple)."""
+    column.markdown(
+        f'<div class="card"><div class="icon">{icon}</div><h3>{escape(title)}</h3>{body}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def steps(items: list[tuple[str, str]]) -> None:
+    """Chaîne de traitement en étapes numérotées."""
+    html = "".join(
+        f'<div class="step"><b>{index}</b>{escape(name)}<span>{escape(detail)}</span></div>'
+        for index, (name, detail) in enumerate(items, start=1)
+    )
+    st.markdown(f'<div class="steps">{html}</div>', unsafe_allow_html=True)
+
+
+def bars(rows: list[tuple[str, float, str]], fmt: str) -> None:
+    """Barres horizontales (valeurs entre 0 et 1), en HTML : légères et nettes."""
+    html = "".join(
+        f'<div class="hbar"><div class="n">{escape(name)}<small>{escape(note)}</small></div>'
+        f'<div class="t"><div style="width:{value * 100:.0f}%"></div></div>'
+        f'<div class="x">{escape(fmt.format(value))}</div></div>'
+        for name, value, note in rows
+    )
+    st.markdown(f'<div class="card">{html}</div>', unsafe_allow_html=True)
+
+
+def footer() -> None:
+    """Pied de page."""
+    st.markdown(
+        '<div class="foot">Projet vision · OpenCV · Tesseract · Streamlit · '
+        "tout le calcul reste sur cet ordinateur</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def show_log(process: subprocess.CompletedProcess) -> None:
     """Affiche le journal du programme dans un bloc repliable."""
     with st.expander("Journal du programme"):
@@ -127,70 +300,165 @@ def show_log(process: subprocess.CompletedProcess) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Onglet 1 : suivi de visages
+# Page d'accueil
 # ---------------------------------------------------------------------------
 
 
-def face_tab() -> None:
-    """Onglet de détection et de suivi de visages, avec tableau de bord."""
-    st.subheader("Comptage et suivi des personnes")
-    st.caption(
-        "Chaque visage reçoit un numéro de personne qui le suit d'une image à "
-        "l'autre. Une personne qui sort puis revient retrouve son numéro grâce à "
-        "l'empreinte de son visage (SFace). Rien ne quitte cet ordinateur."
+def home_page() -> None:
+    """Présentation du projet, résultats mesurés et accès aux deux outils."""
+    inject_css()
+    hero(
+        "Vision par ordinateur · point de vente",
+        "Analyser un magasin avec une simple caméra",
+        "Compter les clients, mesurer leur temps de présence et reconnaître ceux "
+        "qui reviennent ; lire automatiquement les tickets de caisse. Le tout sur "
+        "un PC ordinaire, sans carte graphique ni service en ligne.",
+        ["100 % local", "Sans GPU", "OpenCV · YuNet · SFace", "Tesseract OCR", "130+ tests"],
     )
-    source_kind = st.radio(
-        "Source",
-        ["Webcam en direct", "Vidéo", "Séquence de démonstration", "Photo (webcam)"],
-        horizontal=True,
-    )
-    live = source_kind == "Webcam en direct"
-    if live:
-        st.info(
-            "Une fenêtre **Face Tracking** s'ouvre sur cet ordinateur (regardez "
-            "derrière le navigateur). Appuyez sur **q** dans cette fenêtre pour "
-            "arrêter : le tableau de bord s'affiche ensuite ici."
-        )
-    col1, col2, col3, col4 = st.columns(4)
-    detector = col1.selectbox(
-        "Détecteur",
-        ["yunet", "haar", "dnn"],
-        help="YuNet (conseillé) : récent, robuste, donne les points du visage "
-        "nécessaires à l'empreinte. Haar : très rapide. DNN : SSD ResNet-10.",
-    )
-    tracker = col2.selectbox(
-        "Tracker", ["kcf", "csrt"], help="KCF : rapide. CSRT : plus précis, plus lent."
-    )
-    redetect = col3.slider("Détection toutes les N images", 1, 30, 15)
-    min_face = col4.slider(
-        "Taille minimale d'un visage (px)",
-        0,
-        150,
-        0,
-        10,
-        help="Ignore les visages plus petits, c'est-à-dire loin de la caméra "
-        "(fond d'une salle). 60 : seules les personnes proches sont comptées.",
-    )
-    max_frames = 0
-    if not live:
-        max_frames = st.slider(
-            "Nombre maximal d'images à traiter (0 = tout)", 0, 600, 300, 50
-        )
+    k1, k2, k3, k4 = st.columns(4)
+    kpi(k1, "Suivi · IDF1", "0,74", "vidéo réelle annotée (MOTA 0,87)")
+    kpi(k2, "Doublons évités", "14 → 3", "personnes comptées, sans → avec ré-id.")
+    kpi(k3, "OCR · total juste", "89 %", "200 tickets réels SROIE")
+    kpi(k4, "OCR · date juste", "95 %", "200 tickets réels SROIE")
 
-    upload = None
-    photo = None
-    if source_kind == "Vidéo":
-        upload = st.file_uploader("Vidéo", type=["mp4", "avi", "mov", "mkv"])
-    elif source_kind == "Photo (webcam)":
-        photo = st.camera_input("Prenez une photo")
+    st.write("")
+    left, right = st.columns(2)
+    card(
+        left,
+        "👥",
+        "Clients : comptage et suivi",
+        "<p>Chaque visage reçoit un numéro qui le suit d'image en image. Une personne qui "
+        "sort puis revient retrouve <b>son</b> numéro grâce à l'empreinte de son visage."
+        "</p><ul><li>Personnes distinctes et maximum simultané</li><li>Temps de présence "
+        "par personne</li><li>Webcam en direct, vidéo ou démonstration</li></ul>",
+    )
+    card(
+        right,
+        "🧾",
+        "Tickets : lecture automatique",
+        "<p>Une photo ou un PDF de ticket devient une fiche structurée, contrôlée par "
+        "le calcul.</p><ul><li>Société, date, adresse, total, TVA, paiement</li>"
+        "<li>Liste des articles et contrôle « articles = total »</li><li>Total vérifié "
+        "par « espèces − monnaie rendue »</li></ul>",
+    )
+    b1, b2 = st.columns(2)
+    b1.page_link(PAGES["clients"], label="Ouvrir le comptage des clients", icon=":material/arrow_forward:")
+    b2.page_link(PAGES["tickets"], label="Ouvrir la lecture de tickets", icon=":material/arrow_forward:")
 
-    label = "Ouvrir la webcam" if live else "Lancer le suivi"
-    if not st.button(label, type="primary"):
+    section("Comment ça marche")
+    st.caption("Suivi des clients")
+    steps(
+        [
+            ("Détection", "YuNet trouve les visages et 5 points clés"),
+            ("Suivi", "KCF + filtre de Kalman entre deux détections"),
+            ("Association", "algorithme hongrois (IoU + apparence)"),
+            ("Empreinte", "SFace : 128 nombres par visage"),
+            ("Identité", "même empreinte = même numéro au retour"),
+        ]
+    )
+    st.caption("Lecture des tickets")
+    steps(
+        [
+            ("Prétraitement", "agrandissement, débruitage, redressement"),
+            ("OCR", "Tesseract lit le texte ligne par ligne"),
+            ("Règles", "mots-clés, formats de date et de montant"),
+            ("Classifieur", "filet de sécurité appris sur SROIE"),
+            ("Contrôle", "articles = total, espèces − rendu = total"),
+        ]
+    )
+
+    section("Aperçu")
+    g1, g2 = st.columns(2)
+    for column, name, caption in (
+        (g1, "demo_suivi.gif", "Suivi : chaque personne garde son numéro"),
+        (g2, "exemple_ocr.png", "OCR : du ticket à la fiche"),
+    ):
+        path = ROOT / "docs" / "images" / name
+        if path.is_file():
+            column.image(str(path), caption=caption, width=520)
+    footer()
+
+
+# ---------------------------------------------------------------------------
+# Page 1 : suivi de visages
+# ---------------------------------------------------------------------------
+
+SOURCES = {
+    "Webcam en direct": ":material/videocam:",
+    "Vidéo": ":material/movie:",
+    "Démonstration": ":material/play_circle:",
+    "Photo": ":material/photo_camera:",
+}
+
+
+def face_page() -> None:
+    """Détection et suivi de visages, avec tableau de bord."""
+    inject_css()
+    hero(
+        "Outil 1",
+        "Clients : comptage et suivi",
+        "Chaque visage reçoit un numéro de personne. Une personne qui sort puis revient "
+        "retrouve son numéro grâce à l'empreinte de son visage (SFace). Rien ne quitte "
+        "cet ordinateur.",
+        small=True,
+    )
+    with st.container(border=True):
+        source_kind = st.segmented_control(
+            "Source",
+            list(SOURCES),
+            default="Démonstration",
+            format_func=lambda name: f"{SOURCES[name]} {name}",
+        ) or "Démonstration"
+        live = source_kind == "Webcam en direct"
+        if live:
+            st.info(
+                "Une fenêtre **Face Tracking** s'ouvre sur cet ordinateur (regardez "
+                "derrière le navigateur). Appuyez sur **q** dans cette fenêtre pour "
+                "arrêter : le tableau de bord s'affiche ensuite ici.",
+                icon=":material/info:",
+            )
+        upload = None
+        photo = None
+        if source_kind == "Vidéo":
+            upload = st.file_uploader("Vidéo", type=["mp4", "avi", "mov", "mkv"])
+        elif source_kind == "Photo":
+            photo = st.camera_input("Prenez une photo")
+
+        with st.expander("Réglages avancés", icon=":material/tune:"):
+            col1, col2, col3, col4 = st.columns(4)
+            detector = col1.selectbox(
+                "Détecteur",
+                ["yunet", "haar", "dnn"],
+                help="YuNet (conseillé) : récent, robuste, donne les points du visage "
+                "nécessaires à l'empreinte. Haar : très rapide. DNN : SSD ResNet-10.",
+            )
+            tracker = col2.selectbox(
+                "Tracker", ["kcf", "csrt"], help="KCF : rapide. CSRT : plus précis, plus lent."
+            )
+            redetect = col3.slider("Détection toutes les N images", 1, 30, 15)
+            min_face = col4.slider(
+                "Taille minimale d'un visage (px)",
+                0,
+                150,
+                0,
+                10,
+                help="Ignore les visages plus petits, c'est-à-dire loin de la caméra "
+                "(fond d'une salle). 60 : seules les personnes proches sont comptées.",
+            )
+            max_frames = 0
+            if not live:
+                max_frames = st.slider(
+                    "Nombre maximal d'images à traiter (0 = tout)", 0, 600, 300, 50
+                )
+        label = "Ouvrir la webcam" if live else "Lancer l'analyse"
+        start = st.button(label, type="primary", icon=":material/play_arrow:", width="stretch")
+    if not start:
+        footer()
         return
     if source_kind == "Vidéo" and upload is None:
         st.warning("Choisissez d'abord une vidéo.")
         return
-    if source_kind == "Photo (webcam)" and photo is None:
+    if source_kind == "Photo" and photo is None:
         st.warning("Prenez d'abord une photo.")
         return
 
@@ -198,7 +466,7 @@ def face_tab() -> None:
     if source_kind == "Vidéo":
         source = work / f"input{Path(upload.name).suffix.lower()}"
         source.write_bytes(upload.getvalue())
-    elif source_kind == "Photo (webcam)":
+    elif source_kind == "Photo":
         folder = work / "photo"
         folder.mkdir()
         (folder / "photo.jpg").write_bytes(photo.getvalue())
@@ -234,6 +502,7 @@ def face_tab() -> None:
         show_log(process)
         return
     face_dashboard(outputs, f"{detector}_{tracker}", process)
+    footer()
 
 
 def read_csv_rows(path: Path) -> list[dict[str, str]]:
@@ -292,6 +561,7 @@ def on_screen_curve(trajectories: list[dict[str, str]]) -> dict[str, list[float]
     }
 
 
+
 def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProcess) -> None:
     """Tableau de bord : compteurs, présence par personne, courbe, aperçu."""
     people = read_csv_rows(outputs / f"{stem}_people.csv")
@@ -300,42 +570,65 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
     summary = person_summary(people)
     curve = on_screen_curve(trajectories)
     presences = [float(row["Présence (s)"]) for row in summary]
+    returns = log.count("re-identifiee") + log.count("rattachee") + log.count("reconnue :")
 
-    st.markdown("### Tableau de bord")
+    section("Tableau de bord")
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Personnes distinctes", len(summary))
-    m2.metric(
+    kpi(m1, "Personnes distinctes", len(summary), "une personne = un numéro")
+    kpi(
+        m2,
         "Présence moyenne",
         f"{sum(presences) / len(presences):.1f} s" if presences else "—",
+        "devant la caméra",
     )
-    m3.metric(
+    kpi(
+        m3,
         "Maximum en même temps",
         int(max(curve["Personnes à l'écran"])) if curve["Personnes à l'écran"] else 0,
+        "personnes à l'écran",
     )
-    m4.metric(
-        "Retours reconnus",
-        log.count("re-identifiee") + log.count("rattachee") + log.count("reconnue :"),
-        help="Personnes qui sont sorties puis revenues et ont retrouvé leur numéro.",
-    )
+    kpi(m4, "Retours reconnus", returns, "numéro retrouvé au retour")
 
+    st.write("")
     left, right = st.columns(2)
-    if summary:
-        left.markdown("**Présence par personne**")
-        left.dataframe(summary, width="stretch", hide_index=True)
-    if len(curve["Seconde"]) > 1:
-        right.markdown("**Personnes à l'écran au cours du temps**")
-        right.line_chart(curve, x="Seconde", y="Personnes à l'écran")
+    with left.container(border=True):
+        st.markdown("**Présence par personne**")
+        if summary:
+            st.dataframe(
+                summary,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "Présence (s)": st.column_config.ProgressColumn(
+                        "Présence (s)",
+                        format="%.1f s",
+                        min_value=0.0,
+                        max_value=max(presences) if presences else 1.0,
+                    )
+                },
+            )
+        else:
+            st.caption("Aucune personne comptée.")
+    with right.container(border=True):
+        st.markdown("**Personnes à l'écran au cours du temps**")
+        if len(curve["Seconde"]) > 1:
+            st.area_chart(curve, x="Seconde", y="Personnes à l'écran", color="#7C5CFF", height=260)
+        else:
+            st.caption("Séquence trop courte pour une courbe.")
 
     left, right = st.columns(2)
     gif = video_to_gif(outputs / f"{stem}.mp4", outputs / f"{stem}.gif")
-    if gif is not None:
-        left.image(str(gif), caption="Aperçu annoté (pointillés = position estimée)")
-    elif (outputs / f"{stem}_overlay.png").is_file():
-        left.image(str(outputs / f"{stem}_overlay.png"), caption="Résultat")
-    if (outputs / f"{stem}_trajectories.png").is_file():
-        right.image(str(outputs / f"{stem}_trajectories.png"), caption="Trajectoires des centres")
+    with left.container(border=True):
+        st.markdown("**Vidéo annotée**")
+        if gif is not None:
+            st.image(str(gif), caption="Pointillés = position estimée entre deux détections")
+        elif (outputs / f"{stem}_overlay.png").is_file():
+            st.image(str(outputs / f"{stem}_overlay.png"), caption="Résultat")
+    with right.container(border=True):
+        st.markdown("**Trajectoires**")
+        if (outputs / f"{stem}_trajectories.png").is_file():
+            st.image(str(outputs / f"{stem}_trajectories.png"), caption="Chemin du centre de chaque visage")
 
-    # Diagnostic : pourquoi aucun visage n'a été détecté par moments.
     for line in log.splitlines():
         if "Aucun visage depuis" in line:
             st.warning(line.split(" | ")[-1])
@@ -357,45 +650,100 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
     ):
         path = outputs / name
         if path.is_file():
-            column.download_button(label, path.read_bytes(), file_name=name)
+            column.download_button(
+                label, path.read_bytes(), file_name=name, icon=":material/download:", width="stretch"
+            )
     with st.expander("Détail par morceau de piste (diagnostic)"):
         st.dataframe(people, width="stretch")
     show_log(process)
 
 
 # ---------------------------------------------------------------------------
-# Onglet 2 : OCR
+# Page 2 : OCR
 # ---------------------------------------------------------------------------
 
+FIELD_ICONS = {
+    "company": "🏪",
+    "date": "📅",
+    "address": "📍",
+    "invoice_number": "#️⃣",
+    "vat": "🧮",
+    "payment_method": "💳",
+    "currency": "💱",
+}
 
-def ocr_tab() -> None:
-    """Onglet de lecture de reçus et factures."""
-    st.subheader("Lecture automatique de tickets et factures")
-    st.caption(
-        "Déposez la photo ou le PDF d'un reçu : le texte est lu par OCR, puis "
-        "les informations utiles sont rangées dans une fiche."
+
+def confidence_color(value: float) -> str:
+    """Vert, orange ou rouge selon la confiance."""
+    if value >= 0.75:
+        return "#34D399"
+    if value >= 0.5:
+        return "#FBBF24"
+    return "#F87171"
+
+
+def field_tile(column, name: str, field: dict | None) -> None:
+    """Tuile d'un champ extrait : valeur, barre de confiance, ligne source."""
+    value = None if field is None else field["value"]
+    if name == "payment_method" and value:
+        value = PAYMENT_LABELS.get(value, value)
+    confidence = 0.0 if field is None or value in (None, "") else float(field["confidence"])
+    shown = escape(str(value)) if value not in (None, "") else "non trouvé"
+    evidence = escape((field or {}).get("evidence") or "")
+    column.markdown(
+        f'<div class="field"><div class="l">{FIELD_ICONS.get(name, "")} '
+        f"{escape(FIELD_LABELS[name])}</div>"
+        f'<div class="v{" empty" if value in (None, "") else ""}">{shown}</div>'
+        f'<div class="bar"><div style="width:{confidence * 100:.0f}%;'
+        f'background:{confidence_color(confidence)}"></div></div>'
+        f'<div class="e" title="{evidence}">{evidence or "&nbsp;"}</div></div>',
+        unsafe_allow_html=True,
     )
-    upload = st.file_uploader(
-        "Ticket ou facture",
-        type=[
-            "jpg", "jpeg", "jfif", "jpe", "png", "bmp", "tif", "tiff", "webp", "pdf", "txt",
-        ],
+
+
+def ocr_page() -> None:
+    """Lecture de reçus et factures."""
+    inject_css()
+    hero(
+        "Outil 2",
+        "Tickets : lecture automatique (OCR)",
+        "Déposez la photo ou le PDF d'un ticket : le texte est lu, puis les informations "
+        "utiles sont rangées dans une fiche et vérifiées par le calcul.",
+        small=True,
     )
-    col1, col2 = st.columns(2)
-    mode = col1.selectbox(
-        "Méthode d'extraction",
-        ["hybrid", "rules", "ml"],
-        help="hybrid (conseillé) : la règle d'abord, le classifieur en secours "
-        "quand la règle ne trouve rien.",
-    )
-    engine = col2.selectbox(
-        "Moteur OCR",
-        ["tesseract", "easyocr"],
-        help="Tesseract (conseillé) : le meilleur sur les tickets scannés. "
-        "EasyOCR : alternative pour les photos de téléphone, 4 fois plus lente "
-        "et à installer à part (voir le README).",
-    )
-    if upload is None or not st.button("Lire le ticket", type="primary"):
+    with st.container(border=True):
+        upload = st.file_uploader(
+            "Ticket ou facture",
+            type=[
+                "jpg", "jpeg", "jfif", "jpe", "png", "bmp", "tif", "tiff", "webp", "pdf", "txt",
+            ],
+            help="Photo nette, ticket à plat, bien éclairé. Envoyez de préférence "
+            "l'original plutôt qu'une image compressée par une messagerie.",
+        )
+        with st.expander("Réglages avancés", icon=":material/tune:"):
+            col1, col2 = st.columns(2)
+            mode = col1.selectbox(
+                "Méthode d'extraction",
+                ["hybrid", "rules", "ml"],
+                help="hybrid (conseillé) : la règle d'abord, le classifieur en secours "
+                "quand la règle ne trouve rien.",
+            )
+            engine = col2.selectbox(
+                "Moteur OCR",
+                ["tesseract", "easyocr"],
+                help="Tesseract (conseillé) : le meilleur sur les tickets scannés. "
+                "EasyOCR : alternative pour les photos de téléphone, 4 fois plus lente "
+                "et à installer à part (voir le README).",
+            )
+        start = st.button(
+            "Lire le ticket",
+            type="primary",
+            icon=":material/document_scanner:",
+            width="stretch",
+            disabled=upload is None,
+        )
+    if upload is None or not start:
+        footer()
         return
 
     work = Path(tempfile.mkdtemp(prefix="ocr_"))
@@ -419,62 +767,149 @@ def ocr_tab() -> None:
         show_log(process)
         return
     result = json.loads(result_path.read_text(encoding="utf-8"))
+    ocr_result(result, document, result_path, upload.name)
+    show_log(process)
+    footer()
 
+
+def ocr_result(result: dict, document: Path, result_path: Path, name: str) -> None:
+    """Affiche la fiche extraite d'un ticket."""
+    fields = result["fields"]
+    section("Fiche extraite")
     left, right = st.columns([2, 3])
-    if document.suffix.lower() in {".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".bmp", ".webp"}:
-        left.image(str(document), caption="Document envoyé")
-    rows = []
-    for name, label in FIELD_LABELS.items():
-        field = result["fields"].get(name)
-        if field is None:
-            continue
-        value = field["value"]
-        if name == "payment_method" and value:
-            value = PAYMENT_LABELS.get(value, value)
-        rows.append(
-            {
-                "Champ": label,
-                "Valeur": "—" if value in (None, "") else str(value),
-                "Confiance": f"{field['confidence']:.0%}",
-                "Ligne source": field["evidence"],
-            }
+    with left.container(border=True):
+        if document.suffix.lower() in {".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".bmp", ".webp"}:
+            st.image(str(document), caption="Document envoyé", width="stretch")
+        else:
+            st.caption(f"Document : {document.name}")
+    with right:
+        total = fields.get("total") or {}
+        currency = (fields.get("currency") or {}).get("value") or ""
+        amount = total.get("value")
+        st.markdown(
+            f'<div class="total"><div class="l">Total payé</div><div class="v">'
+            f'{escape(f"{amount} {currency}".strip()) if amount else "non trouvé"}</div>'
+            f'<div class="e" style="color:#C7D2FE;font-size:.8rem">'
+            f'{escape(total.get("evidence") or "")}</div></div>',
+            unsafe_allow_html=True,
         )
-    right.markdown("**Fiche extraite**")
-    right.dataframe(rows, width="stretch", hide_index=True)
-    if result.get("date_order"):
-        right.caption(f"Ordre jour/mois : {result['date_order']}")
-    checks = result.get("checks") or {}
-    if checks.get("status") == "ok":
-        right.success(f"Ticket cohérent : {checks['message']}")
-    elif checks.get("status") == "ecart":
-        right.warning(f"À vérifier : {checks['message']}")
+        checks = result.get("checks") or {}
+        if checks.get("status") == "ok":
+            badge = ("ok", f"✓ Ticket cohérent : {checks['message']}")
+        elif checks.get("status") == "ecart":
+            badge = ("warn", f"⚠ À vérifier : {checks['message']}")
+        else:
+            badge = ("none", checks.get("message") or "Contrôle impossible")
+        st.markdown(f'<span class="badge {badge[0]}">{escape(badge[1])}</span>', unsafe_allow_html=True)
+        names = [name for name in FIELD_LABELS if name != "total"]
+        columns = st.columns(2)
+        for index, field_name in enumerate(names):
+            field_tile(columns[index % 2], field_name, fields.get(field_name))
+        if result.get("date_order"):
+            st.caption(f"Ordre jour/mois : {result['date_order']}")
     if result.get("items"):
-        st.markdown("**Articles**")
-        st.dataframe(result["items"], width="stretch")
-    with st.expander("Texte lu par l'OCR"):
+        section("Articles")
+        st.dataframe(
+            result["items"],
+            width="stretch",
+            hide_index=True,
+            column_config={"price": st.column_config.NumberColumn("Prix", format="%.2f")},
+        )
+    with st.expander("Texte lu par l'OCR", icon=":material/text_snippet:"):
         st.text(result.get("raw_text", ""))
     st.download_button(
         "Télécharger la fiche (JSON)",
         result_path.read_bytes(),
-        file_name=f"{Path(upload.name).stem}.json",
+        file_name=f"{Path(name).stem}.json",
+        icon=":material/download:",
     )
-    show_log(process)
+
+
+# ---------------------------------------------------------------------------
+# Page 3 : résultats et méthode
+# ---------------------------------------------------------------------------
+
+
+def results_page() -> None:
+    """Mesures, comparaison des variantes et limites."""
+    inject_css()
+    hero(
+        "Évaluation",
+        "Résultats mesurés",
+        "Chiffres obtenus sur des données réelles annotées, pas sur des exemples choisis. "
+        "Chaque composant a été retiré un par un pour mesurer son apport.",
+        small=True,
+    )
+    section("Suivi : vidéo réelle annotée image par image")
+    k1, k2, k3, k4 = st.columns(4)
+    kpi(k1, "IDF1", "0,74", "identités justes (1 = parfait)")
+    kpi(k2, "MOTA", "0,87", "précision globale du suivi")
+    kpi(k3, "Vitesse", "15 i/s", "webcam, processeur seul")
+    kpi(k4, "Personnes", "3 / 4", "comptées / réelles")
+    st.write("")
+    bars(
+        [
+            ("Système complet", 0.74, "3 personnes comptées"),
+            ("Sans recollage des pistes", 0.675, "5 personnes comptées"),
+            ("Sans ré-identification", 0.541, "14 personnes comptées"),
+            ("Couleurs au lieu de SFace", 0.438, "5 personnes comptées"),
+        ],
+        "{:.2f}",
+    )
+    st.caption(
+        "IDF1 sur une vidéo réelle de 4 personnes, vérité terrain annotée à la main. "
+        "Sans ré-identification, une même personne reçoit un nouveau numéro à chaque "
+        "retour (14 « personnes » au lieu de 4)."
+    )
+    section("Lecture de tickets : 200 tickets réels (SROIE)")
+    bars(
+        [
+            ("Date", 0.95, ""),
+            ("Total", 0.89, ""),
+            ("Société", 0.74, ""),
+            ("Adresse", 0.54, "adresse complète mot pour mot"),
+        ],
+        "{:.0%}",
+    )
+    section("Limites connues")
+    st.markdown(
+        "- Une personne vue de profil ou de très loin peut recevoir un nouveau numéro.\n"
+        "- L'OCR ne lit que le texte **imprimé** en français ou en anglais (pas "
+        "l'écriture manuscrite ni l'arabe).\n"
+        "- Une image très petite ou très compressée perd des chiffres : le total est "
+        "alors retrouvé par le calcul quand c'est possible, sinon signalé."
+    )
+    section("Vie privée")
+    st.markdown(
+        "Les empreintes de visage restent en mémoire pendant l'analyse et ne sont jamais "
+        "enregistrées ni envoyées. Une vraie installation dans un magasin demanderait "
+        "une information des clients et le respect du RGPD (donnée biométrique)."
+    )
+    footer()
+
+
+# ---------------------------------------------------------------------------
+# Navigation
+# ---------------------------------------------------------------------------
+
+PAGES = {
+    "accueil": st.Page(home_page, title="Accueil", icon=":material/home:", default=True),
+    "clients": st.Page(face_page, title="Clients", icon=":material/groups:", url_path="clients"),
+    "tickets": st.Page(ocr_page, title="Tickets", icon=":material/receipt_long:", url_path="tickets"),
+    "resultats": st.Page(
+        results_page, title="Résultats", icon=":material/insights:", url_path="resultats"
+    ),
+}
 
 
 def main() -> None:
-    """Mise en page générale."""
-    st.set_page_config(page_title="Projet vision", page_icon="👁️", layout="wide")
-    st.title("Projet vision : analyse d'un point de vente")
-    st.markdown(
-        "Deux outils de vision par ordinateur, sur un simple PC sans carte graphique : "
-        "**compter les clients** et leur temps de présence devant la caméra, et **lire "
-        "les tickets de caisse** (société, date, total, TVA, articles)."
+    """Mise en page générale : navigation en haut de page."""
+    st.set_page_config(
+        page_title="Projet vision · point de vente",
+        page_icon=":material/visibility:",
+        layout="wide",
     )
-    faces, receipts = st.tabs(["Clients : comptage et suivi", "Tickets : lecture (OCR)"])
-    with faces:
-        face_tab()
-    with receipts:
-        ocr_tab()
+    st.navigation(list(PAGES.values()), position="top").run()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,15 @@
+# Thème de l'interface (lu par « streamlit run » lancé depuis la racine du dépôt).
+[theme]
+base = "dark"
+primaryColor = "#7C5CFF"
+backgroundColor = "#0B1020"
+secondaryBackgroundColor = "#141B2E"
+textColor = "#E6E9F2"
+font = "sans serif"
+baseRadius = "0.75rem"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
