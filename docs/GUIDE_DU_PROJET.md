@@ -1,6 +1,7 @@
 # Guide du projet : organisation et rôle de chaque fichier
 
-**Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · 2026
+**Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · 2026  
+**Encadrement :** Houda Orchi · EMSI
 
 Ce guide explique comment le dépôt est rangé, puis à quoi sert **chaque fichier**.
 Pour les résultats et la méthode, voir le [rapport](RAPPORT.md) ; pour installer et lancer,
@@ -142,6 +143,7 @@ http://localhost:8501.
 | `store_metrics.py` | Calcul du **bilan du point de vente** : taux de conversion, panier moyen, chiffre d'affaires, TVA, moyens de paiement. Séparé de l'affichage pour être testé seul. |
 | `test_app.py` | Tests de l'interface : chaque page se charge, clic réel sur « Lancer l'analyse » et sur l'exemple du Bilan. |
 | `test_store_metrics.py` | Tests du calcul du bilan. |
+| `assets/` | Logo du site : icône (onglet du navigateur, barre du haut) et logo avec le nom. |
 | `requirements.txt` | Dépendances de l'interface (Streamlit). |
 
 Le thème sombre est dans `.streamlit/config.toml` (racine), lu au lancement.
@@ -155,6 +157,8 @@ Le thème sombre est dans `.streamlit/config.toml` (racine), lu au lancement.
 | `README.md` | Présentation, installation, utilisation de chaque partie, résultats. |
 | `docs/RAPPORT.md` | Rapport détaillé (source) : méthodes, problèmes rencontrés et solutions, évaluation, limites, captures d'écran. |
 | `docs/Rapport_projet_vision.pdf`, `.docx` | Le même rapport en PDF et en Word, avec page de titre et figures. |
+| `docs/make_logo.py` | Dessine le logo du projet (icône et versions avec le nom). |
+| `docs/images/logos/` | Logo du projet pour fond clair et logos de l'EMSI (vert et blanc). |
 | `docs/make_report.py` | Régénère le Word et le PDF à partir de `RAPPORT.md` (Windows, Word installé). |
 | `docs/GUIDE_DU_PROJET.md` | Ce guide. |
 | `docs/soutenance/soutenance_projet_vision.pptx` | Diaporama de soutenance (11 diapositives, notes de l'orateur). |

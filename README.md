@@ -1,8 +1,11 @@
+<p align="center"><img src="frontend/assets/logo_icone.png" alt="Logo Projet Vision" height="110"></p>
+
 # Projet Vision par ordinateur
 
 [![tests](https://github.com/yahyaLago/projet-vision/actions/workflows/tests.yml/badge.svg)](https://github.com/yahyaLago/projet-vision/actions/workflows/tests.yml)
 
-**Réalisé par :** Yahya Baid · Wenn Bouka · Ahmed Raoui (2026)
+**Réalisé par :** Yahya Baid · Wenn Bouka · Ahmed Raoui (2026)  
+**Encadrement :** Houda Orchi · École Marocaine des Sciences de l'Ingénieur (EMSI)
 
 **Cas d'usage : l'analyse d'un point de vente.** Une caméra au comptoir **compte les
 clients** distincts et mesure leur **temps de présence** ; les **tickets de caisse** sont

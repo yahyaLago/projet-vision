@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from store_metrics import Ticket, summarize, ticket_from_result
 
 ROOT = Path(__file__).resolve().parents[1]
+ASSETS = Path(__file__).resolve().parent / "assets"
 FACE_DIR = ROOT / "backend" / "face_tracking"
 OCR_DIR = ROOT / "backend" / "ocr_extraction"
 FIELD_LABELS = {
@@ -228,6 +229,10 @@ div[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 18px; }
   background: linear-gradient(90deg, var(--accent), var(--accent2)); }
 .hbar .x { font-weight: 800; text-align: right; font-size: 1.05rem; }
 .foot { color: #64748B; font-size: .8rem; text-align: center; margin-top: 2.5rem; }
+.credits .l { color: #22D3EE; font-size: .78rem; font-weight: 700; letter-spacing: .12em;
+  text-transform: uppercase; margin-bottom: .5rem; }
+.credits p { color: #E2E8F0; margin: .2rem 0; font-size: 1rem; }
+.credits b { color: #C7D2FE; }
 
 /* ---- Mouvement : apparition en cascade, dégradé vivant, survols ---- */
 @keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -374,8 +379,9 @@ def bars(rows: list[tuple[str, float, str]], fmt: str) -> None:
 def footer() -> None:
     """Pied de page."""
     st.markdown(
-        '<div class="foot">Projet vision · OpenCV · Tesseract · Streamlit · '
-        "tout le calcul reste sur cet ordinateur</div>",
+        '<div class="foot">Projet vision · EMSI · encadrement : Houda Orchi · '
+        "réalisé par Yahya Baid, Wenn Bouka et Ahmed Raoui<br>"
+        "OpenCV · Tesseract · Streamlit · tout le calcul reste sur cet ordinateur</div>",
         unsafe_allow_html=True,
     )
 
@@ -504,7 +510,25 @@ def home_page() -> None:
             "aussi en CSV (une ligne par image et par personne) avec l'instant en "
             "secondes, pour mesurer les zones fréquentées et le temps de présence.</p>",
         )
+    credits()
     footer()
+
+
+def credits() -> None:
+    """Projet académique : école, encadrement, auteurs."""
+    section("Projet académique")
+    with st.container(border=True):
+        logo, text = st.columns([1, 2], gap="large", vertical_alignment="center")
+        emsi = ROOT / "docs" / "images" / "logos" / "emsi_blanc.png"
+        if emsi.is_file():
+            logo.image(str(emsi), width="stretch")
+        text.markdown(
+            '<div class="credits"><div class="l">Projet de vision par ordinateur</div>'
+            "<p><b>Encadrement :</b> Houda Orchi</p>"
+            "<p><b>Réalisé par :</b> Yahya Baid · Wenn Bouka · Ahmed Raoui</p>"
+            "<p><b>Année :</b> 2026</p></div>",
+            unsafe_allow_html=True,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -576,7 +600,7 @@ def face_page() -> None:
             max_frames = 0
             if not live:
                 max_frames = st.slider(
-                    "Nombre maximal d'images à traiter (0 = tout)", 0, 600, 300, 50
+                    "Nombre maximal d'images à traiter (0 = toute la vidéo)", 0, 600, 0, 50
                 )
         label = "Ouvrir la webcam" if live else "Lancer l'analyse"
         start = st.button(label, type="primary", icon=":material/play_arrow:", width="stretch")
@@ -1266,9 +1290,10 @@ def main() -> None:
     """Mise en page générale : navigation en haut de page."""
     st.set_page_config(
         page_title="Projet vision · point de vente",
-        page_icon=":material/visibility:",
+        page_icon=str(ASSETS / "logo_icone.png"),
         layout="wide",
     )
+    st.logo(str(ASSETS / "logo_sombre.png"), icon_image=str(ASSETS / "logo_icone.png"), size="large")
     st.navigation(list(PAGES.values()), position="top").run()
 
 

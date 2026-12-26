@@ -5,6 +5,9 @@ const pptxgen = require("pptxgenjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const IMG = (name) => path.join(ROOT, "docs", "images", name);
+const LOGO_ICON = path.join(ROOT, "frontend", "assets", "logo_icone.png");
+const LOGO_DARK = path.join(ROOT, "frontend", "assets", "logo_sombre.png");      // 4,017 : 1
+const LOGO_EMSI = path.join(ROOT, "docs", "images", "logos", "emsi_blanc.png");  // 4,532 : 1
 const OUT = path.join(__dirname, "soutenance_projet_vision.pptx");
 
 const NAVY = "0B1020", CARD = "141B2E", VIOLET = "7C5CFF", CYAN = "22D3EE",
@@ -20,8 +23,9 @@ pres.defineSlideMaster({
   title: "CONTENU",
   background: { color: NAVY },
   objects: [
-    { text: { text: "Projet vision · analyse d'un point de vente", options: {
-      x: 0.6, y: 7.0, w: 8, h: 0.3, fontSize: 10, color: MUTED, isTextBox: true } } },
+    { image: { x: 0.6, y: 6.98, w: 0.32, h: 0.32, path: LOGO_ICON, altText: "Logo du projet" } },
+    { text: { text: "Projet vision · EMSI · encadrement : Houda Orchi", options: {
+      x: 1.0, y: 7.0, w: 8, h: 0.3, fontSize: 10, color: MUTED, isTextBox: true } } },
   ],
   slideNumber: { x: 12.3, y: 7.0, w: 0.5, h: 0.3, fontSize: 10, color: MUTED },
   placeholders: [],
@@ -87,15 +91,19 @@ pres.addSection({ title: "Introduction" });
 let s = pres.addSlide({ sectionTitle: "Introduction" });
 s.background = { color: NAVY };
 s.addShape(pres.shapes.OVAL, { x: 9.2, y: -1.6, w: 5.5, h: 5.5, fill: { color: VIOLET, transparency: 78 } });
-s.addShape(pres.shapes.OVAL, { x: -1.5, y: 4.6, w: 4.5, h: 4.5, fill: { color: CYAN, transparency: 85 } });
+s.addShape(pres.shapes.OVAL, { x: -2.4, y: 6.4, w: 4.2, h: 4.2, fill: { color: CYAN, transparency: 85 } });
 s.addText("VISION PAR ORDINATEUR · POINT DE VENTE", { x: 0.8, y: 2.0, w: 11, h: 0.4, fontSize: 14,
   bold: true, color: CYAN, charSpacing: 3, margin: 0, isTextBox: true });
 s.addText("Analyser un magasin avec une simple caméra", { x: 0.8, y: 2.45, w: 11.5, h: 1.4,
   fontSize: 44, bold: true, color: WHITE, margin: 0, isTextBox: true });
 s.addText("Compter les clients, mesurer leur présence, reconnaître ceux qui reviennent, et lire les tickets de caisse — sur un PC ordinaire, sans GPU ni service en ligne.",
   { x: 0.8, y: 3.9, w: 10.5, h: 0.9, fontSize: 18, color: TEXT, margin: 0, isTextBox: true });
-s.addText("Yahya Baid · Wenn Bouka · Ahmed Raoui · 2026", { x: 0.8, y: 5.6, w: 9, h: 0.4, fontSize: 16, color: MUTED, margin: 0,
-  isTextBox: true });
+s.addImage({ path: LOGO_EMSI, x: 0.8, y: 0.6, w: 3.4, h: 0.75, altText: "Logo de l'EMSI" });
+s.addImage({ path: LOGO_DARK, x: 9.0, y: 0.62, w: 2.9, h: 0.72, altText: "Logo Projet Vision" });
+s.addText("Yahya Baid · Wenn Bouka · Ahmed Raoui", { x: 0.8, y: 5.45, w: 9, h: 0.4, fontSize: 18, bold: true,
+  color: WHITE, margin: 0, isTextBox: true });
+s.addText("Encadrement : Houda Orchi · École Marocaine des Sciences de l'Ingénieur · 2026", { x: 0.8, y: 5.9,
+  w: 11, h: 0.4, fontSize: 15, color: MUTED, margin: 0, isTextBox: true });
 s.addNotes("Présenter le but en une phrase : une caméra et un PC suffisent pour savoir combien de clients passent, combien de temps ils restent, et pour lire automatiquement les tickets.");
 
 // 2. Problème ---------------------------------------------------------------
@@ -250,8 +258,11 @@ s.addText(bullets([
   "Nouveau : zones chaudes et taux de conversion des clients",
 ]), { x: 0.8, y: 3.0, w: 10.5, h: 2.2, fontSize: 18, color: TEXT, margin: 0, paraSpaceAfter: 10,
   isTextBox: true });
-s.addText("Merci — questions ?", { x: 0.8, y: 5.6, w: 8, h: 0.6, fontSize: 24, bold: true, color: VIOLET,
+s.addText("Merci — questions ?", { x: 0.8, y: 5.4, w: 8, h: 0.6, fontSize: 24, bold: true, color: VIOLET,
   margin: 0, isTextBox: true });
+s.addImage({ path: LOGO_EMSI, x: 0.8, y: 6.35, w: 2.7, h: 0.6, altText: "Logo de l'EMSI" });
+s.addText("Yahya Baid · Wenn Bouka · Ahmed Raoui — encadrement : Houda Orchi", { x: 3.8, y: 6.45, w: 8,
+  h: 0.4, fontSize: 13, color: MUTED, margin: 0, isTextBox: true });
 s.addNotes("Conclure sur les chiffres mesurés et ouvrir sur les perspectives.");
 
 pres.writeFile({ fileName: OUT }).then((file) => console.log("Ecrit :", file));

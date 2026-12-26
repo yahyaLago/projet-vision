@@ -1,5 +1,9 @@
+<p align="center"><img src="images/logos/logo_clair.png" alt="Logo Projet Vision" height="80">&nbsp;&nbsp;&nbsp;&nbsp;<img src="images/logos/emsi.png" alt="Logo EMSI" height="80"></p>
+
 # Rapport de projet : analyse d'un point de vente par vision par ordinateur
 
+**École :** École Marocaine des Sciences de l'Ingénieur (EMSI)  
+**Encadrement :** Houda Orchi  
 **Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · **Année :** 2026  
 **Dépôt :** https://github.com/yahyaLago/projet-vision  
 **Versions du rapport :** [Word](Rapport_projet_vision.docx) · [PDF](Rapport_projet_vision.pdf) · Markdown (ce fichier)  
@@ -220,7 +224,7 @@ Une application **Streamlit** locale (http://localhost:8501), thème sombre, en 
 
 ![Page d'accueil](images/ecrans/accueil.jpg)
 
-*Figure 4 — Page d'accueil : chiffres clés mesurés, les deux chaînes de traitement et l'aperçu en onglets.*
+*Figure 4 — Page d'accueil : logo, chiffres clés mesurés, les deux chaînes de traitement, l'aperçu en onglets et le bloc du projet académique (EMSI, encadrement, auteurs).*
 
 ![Page Clients](images/ecrans/clients.jpg)
 

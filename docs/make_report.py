@@ -27,12 +27,14 @@ from html import escape
 from pathlib import Path
 
 import markdown
+from PIL import Image
 
 DOCS = Path(__file__).resolve().parent
 SOURCE = DOCS / "RAPPORT.md"
 DOCX = DOCS / "Rapport_projet_vision.docx"
 PDF = DOCS / "Rapport_projet_vision.pdf"
 AUTHORS = "Yahya Baid · Wenn Bouka · Ahmed Raoui"
+SUPERVISOR = "Houda Orchi"
 REPOSITORY = "https://github.com/yahyaLago/projet-vision/blob/main"
 
 STYLE = """
@@ -46,17 +48,26 @@ th, td { border: 1px solid #C7D2FE; padding: 3pt 6pt; font-size: 10pt; vertical-
 code { font-family: Consolas, monospace; font-size: 9.5pt; color: #3730A3; }
 pre { background: #F5F7FF; border: 1px solid #E0E7FF; padding: 6pt; font-size: 9pt; }
 em { color: #4B5563; }
-.cover { text-align: center; margin-top: 140pt; }
+.cover { text-align: center; margin-top: 0; }
+.logos td { border: none; padding: 0; }
 .cover .kicker { color: #0891B2; font-size: 12pt; letter-spacing: 2pt; font-weight: bold; }
 .cover .title { color: #312E81; font-size: 28pt; font-weight: bold; margin: 18pt 0; }
 .cover .sub { color: #374151; font-size: 13pt; }
-.cover .authors { color: #111827; font-size: 15pt; font-weight: bold; margin-top: 60pt; }
+.cover .authors { color: #111827; font-size: 15pt; font-weight: bold; margin-top: 110pt; }
 """
+
+
+def logo_tag(path: Path, height: int) -> str:
+    """Balise d'image à hauteur fixe, largeur proportionnelle (Word ne la calcule pas)."""
+    with Image.open(path) as image:
+        width = round(image.width * height / image.height)
+    return f'<img width="{width}" height="{height}" src="{path.as_uri()}">'
 
 
 def build_html() -> str:
     """Rapport en HTML, avec page de titre et images à largeur de page."""
     text = SOURCE.read_text(encoding="utf-8")
+    text = re.sub(r"^<p align=\"center\">.*?</p>\n+", "", text, flags=re.DOTALL)  # logos : sur la couverture
     text = text.split("\n", 1)[1]  # le titre principal passe sur la page de titre
     text = re.sub(r"\*\*Versions du rapport :\*\*[^\n]*\n", "", text)
     body = markdown.markdown(text, extensions=["tables", "fenced_code", "sane_lists"])
@@ -73,12 +84,20 @@ def build_html() -> str:
         lambda m: f'href="{REPOSITORY}/{(Path("docs") / m.group(1)).as_posix()}"',
         body,
     )
+    logos = DOCS / "images" / "logos"
     cover = (
-        '<div class="cover"><div class="kicker">VISION PAR ORDINATEUR · POINT DE VENTE</div>'
+        '<div class="cover">'
+        '<table class="logos" width="100%"><tr>'
+        f'<td align="left">{logo_tag(logos / "emsi.png", 62)}</td>'
+        f'<td align="right">{logo_tag(logos / "logo_clair.png", 62)}</td></tr></table>'
+        '<p>&nbsp;</p><p>&nbsp;</p>'
+        '<div class="kicker">VISION PAR ORDINATEUR · POINT DE VENTE</div>'
         '<div class="title">Analyser un magasin avec une simple caméra</div>'
         '<div class="sub">Rapport de projet : comptage et suivi des clients, '
         "lecture automatique des tickets de caisse</div>"
-        f'<div class="authors">{AUTHORS}</div><div class="sub">2026</div></div>'
+        f'<div class="authors">{AUTHORS}</div>'
+        f'<div class="sub">Encadrement : {SUPERVISOR}</div>'
+        '<div class="sub">École Marocaine des Sciences de l\'Ingénieur (EMSI) · 2026</div></div>'
         '<br style="page-break-before: always" clear="all">'
     )
     return (
