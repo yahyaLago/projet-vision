@@ -431,19 +431,23 @@ def _draw(
     history = int(view["trajectory_history"])
     for track in tracks:
         x_pos, y_pos, width, height = track.bbox.as_int_tuple()
+        # Visage encore à l'essai (pas de numéro) : cadre orange « Nouveau... »,
+        # plus clair qu'un « ID ? » qui ressemble à une erreur.
+        pending = track.person_id is None
+        box = (0, 165, 255) if pending else color
         if track.alive:
             cv2.rectangle(
                 canvas,
                 (x_pos, y_pos),
                 (x_pos + width, y_pos + height),
-                color,
+                box,
                 thickness,
             )
         else:
-            _dashed_rectangle(canvas, (x_pos, y_pos), (x_pos + width, y_pos + height), color)
+            _dashed_rectangle(canvas, (x_pos, y_pos), (x_pos + width, y_pos + height), box)
         cv2.putText(
             canvas,
-            f"ID {track.label}",
+            "Nouveau..." if pending else f"ID {track.label}",
             (x_pos, max(16, y_pos - 6)),
             cv2.FONT_HERSHEY_SIMPLEX,
             scale,

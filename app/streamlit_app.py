@@ -275,6 +275,15 @@ header[data-testid="stHeader"] { background: rgba(11,16,32,.72); backdrop-filter
   padding: .55rem 1rem; background: rgba(124,92,255,.10); transition: all .2s ease; }
 [data-testid="stPageLink"] a:hover { background: linear-gradient(90deg, rgba(124,92,255,.35),
   rgba(6,182,212,.25)); transform: translateX(3px); }
+[data-baseweb="tab-list"] { gap: .4rem; border-bottom: 1px solid rgba(148,163,184,.15); }
+[data-baseweb="tab"] { border-radius: 12px 12px 0 0; padding: .55rem 1rem; transition: background .2s; }
+[data-baseweb="tab"]:hover { background: rgba(124,92,255,.12); }
+[data-baseweb="tab"][aria-selected="true"] { background: linear-gradient(180deg, rgba(124,92,255,.28),
+  rgba(124,92,255,.05)); }
+[data-baseweb="tab-highlight"] { background: linear-gradient(90deg, var(--accent), var(--accent2)); height: 3px; }
+[data-testid="stTabs"] [role="tabpanel"] { animation: fadeUp .45s ease both; padding-top: 1rem; }
+[data-testid="stVideo"] video, [data-testid="stImage"] img { border-radius: 14px;
+  box-shadow: 0 18px 40px -22px rgba(0,0,0,.9); }
 ::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: #27304A; border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important;
   transition: none !important; } }
@@ -440,30 +449,56 @@ def home_page() -> None:
         ]
     )
 
-    demo = ROOT / "docs" / "videos" / "demo_suivi.mp4"
-    if demo.is_file():
-        section("La démo en vidéo")
-        left, right = st.columns([3, 2])
-        left.video(str(demo), autoplay=True, muted=True, loop=True)
-        right.markdown(
-            '<div class="card"><h3>Ce qu\'on voit</h3><ul>'
-            "<li><b>ID ?</b> : nouveau visage, à l'essai pendant une seconde</li>"
-            "<li><b>ID 1, ID 2</b> : numéros définitifs, sans trou</li>"
-            "<li>La personne n° 2 <b>sort de l'image</b> puis revient : elle "
-            "retrouve le n° 2 (empreinte SFace 0,95)</li>"
-            "<li>En haut : images par seconde, personnes à l'écran et personnes vues</li>"
-            "</ul></div>",
-            unsafe_allow_html=True,
-        )
     section("Aperçu")
-    g1, g2 = st.columns(2)
-    for column, name, caption in (
-        (g1, "demo_suivi.gif", "Suivi : chaque personne garde son numéro"),
-        (g2, "exemple_ocr.png", "OCR : du ticket à la fiche"),
-    ):
-        path = ROOT / "docs" / "images" / name
-        if path.is_file():
-            column.image(str(path), caption=caption, width=520)
+    images = ROOT / "docs" / "images"
+    video = ROOT / "docs" / "videos" / "demo_suivi.mp4"
+    tracking, receipts, paths = st.tabs(
+        [":material/videocam: Suivi des clients", ":material/receipt_long: Lecture de tickets",
+         ":material/timeline: Trajectoires"]
+    )
+    with tracking:
+        left, right = st.columns([3, 2], gap="large")
+        if video.is_file():
+            left.video(str(video), autoplay=True, muted=True, loop=True)
+        elif (images / "demo_suivi.gif").is_file():
+            left.image(str(images / "demo_suivi.gif"), width="stretch")
+        card(
+            right,
+            "🎥",
+            "Ce qu'on voit",
+            "<ul><li><b style='color:#FBBF24'>Nouveau…</b> (orange) : visage à l'essai "
+            "pendant une seconde, le temps d'être sûr que c'est une vraie personne</li>"
+            "<li><b style='color:#34D399'>ID 1, ID 2</b> (vert) : numéros définitifs, sans trou</li>"
+            "<li>La personne n° 2 <b>sort de l'image</b> puis revient : elle retrouve le "
+            "n° 2 (empreinte SFace 0,95)</li>"
+            "<li>En haut : images par seconde, personnes à l'écran, personnes vues</li></ul>",
+        )
+    with receipts:
+        left, right = st.columns([3, 2], gap="large")
+        if (images / "exemple_ocr.png").is_file():
+            left.image(str(images / "exemple_ocr.png"), width="stretch")
+        card(
+            right,
+            "🧾",
+            "Du ticket à la fiche",
+            "<ul><li><b>Cadres cyan</b> : chaque ligne lue par Tesseract</li>"
+            "<li><b>Total</b> en grand, au format français</li>"
+            "<li>Société, date, adresse, TVA, paiement, devise rangés automatiquement</li>"
+            "<li><b style='color:#34D399'>Ticket cohérent</b> : la somme des articles "
+            "redonne le total imprimé</li></ul>",
+        )
+    with paths:
+        left, right = st.columns([3, 2], gap="large")
+        if (images / "trajectoires.png").is_file():
+            left.image(str(images / "trajectoires.png"), width="stretch")
+        card(
+            right,
+            "📈",
+            "Trajectoires",
+            "<p>Le chemin du centre de chaque visage, une couleur par personne. Exporté "
+            "aussi en CSV (une ligne par image et par personne) avec l'instant en "
+            "secondes, pour mesurer les zones fréquentées et le temps de présence.</p>",
+        )
     footer()
 
 
