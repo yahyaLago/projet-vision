@@ -315,6 +315,12 @@ def tracking_video(source: str, out: Path, kicker: str, title: str, subtitle: st
             yield last
         if last is not None:
             yield from [last] * FPS  # dernière image tenue une seconde
+        heat = annotated.with_name("yunet_kcf_heatmap.png")
+        if heat.is_file():  # zones chaudes : où les clients sont restés
+            frame = caption_frame(
+                cv2.imread(str(heat)), "Zones chaudes : plus c'est jaune, plus on y reste", kicker
+            )
+            yield from fade(frame, 3.5)
 
     with tempfile.TemporaryDirectory() as folder:
         annotated = run_face(source, Path(folder), extra)
@@ -470,6 +476,7 @@ def interface_video(out: Path, url: str) -> Path | None:
     pages = [("", "Accueil : le projet en un coup d'œil"),
              ("clients", "Clients : webcam, vidéo, photo ou démonstration"),
              ("tickets", "Tickets : déposer une photo ou un PDF"),
+             ("bilan", "Bilan : taux de conversion, panier moyen, chiffre d'affaires"),
              ("resultats", "Résultats : mesures sur données réelles annotées")]
     frames = title_card("Démo 3", "L'interface", "Une application web locale : tout le calcul reste sur l'ordinateur.")
     with tempfile.TemporaryDirectory() as folder:

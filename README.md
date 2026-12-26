@@ -129,6 +129,7 @@ flowchart LR
 - `outputs/<detecteur>_<tracker>.mp4` : la vidéo avec les rectangles et les ID ;
 - `outputs/<detecteur>_<tracker>_trajectories.csv` : une ligne par visage et par image ;
 - `outputs/<detecteur>_<tracker>_people.csv` : une ligne par personne (apparition, disparition, durée, comptée ou non) ;
+- `outputs/<detecteur>_<tracker>_heatmap.png` et `_zones.csv` : **zones chaudes**, part du temps de présence et nombre de personnes pour chacune des 9 zones de l'image ;
 - `outputs/<detecteur>_<tracker>_trajectories.png` : le trajet du centre de chaque visage.
 
 Sur la séquence de démonstration, où deux visages se croisent, les deux visages
@@ -197,14 +198,15 @@ Détails, format du JSON et résultats : [`ocr_extraction/README.md`](ocr_extrac
 streamlit run app/streamlit_app.py
 ```
 
-Quatre pages, choisies dans la barre en haut (thème sombre défini dans
+Cinq pages, choisies dans la barre en haut (thème sombre défini dans
 `.streamlit/config.toml`) :
 
 | Page | Ce qu'on peut faire |
 | --- | --- |
 | **Accueil** | Présentation du projet, chiffres clés mesurés, schéma des deux chaînes de traitement, aperçus. |
-| **Clients** | Choisir la source : **webcam en direct** (une fenêtre s'ouvre sur le PC, `q` pour arrêter), vidéo envoyée, séquence de démo ou photo. Réglages : détecteur, tracker, fréquence de détection, **taille minimale d'un visage** (ignorer le fond d'une salle). Résultat, un **tableau de bord** : personnes distinctes, **présence moyenne**, maximum de personnes en même temps, retours reconnus ; **présence par personne** (arrivée, départ, durée, nombre de passages) ; **courbe des personnes à l'écran** seconde par seconde ; aperçu animé, trajectoires, temps de calcul, téléchargement de la vidéo et des CSV. |
+| **Clients** | Choisir la source : **webcam en direct** (une fenêtre s'ouvre sur le PC, `q` pour arrêter), vidéo envoyée, séquence de démo ou photo. Réglages : détecteur, tracker, fréquence de détection, **taille minimale d'un visage** (ignorer le fond d'une salle). Résultat, un **tableau de bord** : personnes distinctes, **présence moyenne**, maximum de personnes en même temps, retours reconnus ; **présence par personne** (arrivée, départ, durée, nombre de passages) ; **courbe des personnes à l'écran** seconde par seconde ; aperçu animé, trajectoires, **zones chaudes** (carte de chaleur et classement des 9 zones de l'image : où les clients restent le plus), temps de calcul, téléchargement de la vidéo et des CSV. |
 | **Tickets** | Déposer une image ou un PDF (méthode et moteur OCR dans « Réglages avancés »). Résultat : le **total** en grand, un badge de cohérence (articles = total), une tuile par champ avec une **barre de confiance** (vert, orange, rouge) et la ligne source, la liste des articles, le texte lu, et le JSON à télécharger. |
+| **Bilan** | Les deux outils réunis : le nombre de **clients** (rempli par la dernière analyse de la page Clients) et les **tickets** (lus dans la page Tickets, ou plusieurs déposés d'un coup) donnent le **taux de conversion** (tickets ÷ clients), le **panier moyen**, le chiffre d'affaires, la TVA, le nombre de totaux vérifiés et la répartition des moyens de paiement. Bouton « Exemple » : 12 tickets de test et 30 clients. Le calcul est dans [app/store_metrics.py](app/store_metrics.py). |
 | **Résultats** | Mesures sur données réelles : IDF1/MOTA du suivi, apport de chaque composant (barres), exactitude de l'OCR par champ sur SROIE, limites et vie privée. |
 
 ![Interface](docs/images/interface.png)
@@ -406,7 +408,7 @@ projet-vision/
 ├── requirements.txt             ← installe tout le projet
 ├── .github/workflows/tests.yml  ← tests automatiques sur GitHub
 ├── app/
-│   └── streamlit_app.py         ← interface web (4 pages)
+│   └── streamlit_app.py         ← interface web (5 pages)
 ├── docs/images/                 ← images de ce README
 ├── face_tracking/               ← application 1 : suivi de visages
 │   ├── main.py                  ← point d'entrée en ligne de commande

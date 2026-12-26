@@ -240,6 +240,8 @@ Avec `--save`, `outputs/` contient :
 | `<det>_<trk>_people.csv` | Une ligne par piste, personnes d'abord : `person_id, track_id, first_frame, last_frame, frames_seen, first_s, last_s, presence_s, counted` (secondes : horloge réelle pour la webcam, position dans la vidéo sinon) |
 | `<det>_<trk>_trajectories.png` | Graphique des trajets |
 | `<det>_<trk>_overlay.png` | Dernière image avec les trajectoires |
+| `<det>_<trk>_heatmap.png` | **Zones chaudes** : chaleur là où les visages numérotés restent (une tache par image vue, de la taille du visage), sur la première image de la scène, grille 3 × 3 avec le pourcentage du temps |
+| `<det>_<trk>_zones.csv` | Les 9 zones, de la plus fréquentée à la moins fréquentée : `zone, part_du_temps, personnes` ([src/heatmap.py](src/heatmap.py)) |
 
 Une personne n'est **comptée** que si elle a été vue au moins `inference.count_min_frames`
 images (5 par défaut) : une fausse détection isolée ne gonfle pas le compte.

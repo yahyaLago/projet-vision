@@ -27,6 +27,7 @@ def test_home_page_loads_without_error() -> None:
     [
         ("face_page", "Clients : comptage et suivi"),
         ("ocr_page", "Tickets : lecture automatique"),
+        ("store_page", "Bilan du point de vente"),
         ("results_page", "Résultats mesurés"),
     ],
 )
@@ -51,3 +52,20 @@ def test_demo_analysis_shows_dashboard() -> None:
     html = " ".join(block.value for block in app.markdown)
     assert "Tableau de bord" in html
     assert "Personnes distinctes" in html
+
+
+def test_store_example_shows_conversion() -> None:
+    """Clic réel sur l'exemple du bilan : 12 tickets lus, conversion et panier moyen."""
+    import shutil
+
+    windows = Path("C:/Program Files/Tesseract-OCR/tesseract.exe")
+    if shutil.which("tesseract") is None and not windows.is_file():
+        pytest.skip("Tesseract absent.")
+    script = PAGE_SCRIPT.format(folder=str(APP.parent), function="store_page")
+    app = AppTest.from_string(script, default_timeout=900).run()
+    next(button for button in app.button if "Exemple" in button.label).click().run()
+    assert not app.exception, app.exception
+    html = " ".join(block.value for block in app.markdown)
+    assert "Taux de conversion" in html
+    assert "40%" in html  # 12 tickets pour 30 clients
+    assert "Panier moyen" in html

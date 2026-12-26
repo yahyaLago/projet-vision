@@ -4,13 +4,15 @@ Lancement, depuis la racine du dépôt :
 
     streamlit run app/streamlit_app.py
 
-Le navigateur s'ouvre sur http://localhost:8501. Quatre pages, en haut :
+Le navigateur s'ouvre sur http://localhost:8501. Cinq pages, en haut :
 
 - **Accueil** : présentation, chiffres clés, schéma des deux chaînes de traitement.
 - **Clients** : webcam en direct, vidéo, photo ou démonstration. Tableau de
   bord : personnes distinctes, temps de présence, courbe, vidéo annotée.
 - **Tickets** : image ou PDF d'un reçu. Fiche extraite (société, date, total,
   TVA, paiement, articles) avec une barre de confiance par champ.
+- **Bilan** : clients comptés et tickets lus réunis — taux de conversion,
+  panier moyen, chiffre d'affaires.
 - **Résultats** : mesures sur données réelles annotées et limites.
 
 Le thème sombre est dans ``.streamlit/config.toml`` (racine du dépôt), le
@@ -35,6 +37,9 @@ from pathlib import Path
 
 import streamlit as st
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from store_metrics import Ticket, summarize, ticket_from_result
 
 ROOT = Path(__file__).resolve().parents[1]
 FACE_DIR = ROOT / "face_tracking"
@@ -695,6 +700,7 @@ def photo_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProce
     sens : seuls le nombre de personnes et l'image annotée sont montrés.
     """
     people = [row for row in read_csv_rows(outputs / f"{stem}_people.csv") if row.get("counted") == "1"]
+    st.session_state["clients"] = len(people)
     section("Résultat de la photo")
     m1, m2, _spacer = st.columns([1, 1, 2])
     kpi(m1, "Personnes sur la photo", len(people), "un numéro par visage")
@@ -717,6 +723,31 @@ def photo_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProce
     show_log(process)
 
 
+def heat_zones(outputs: Path, stem: str) -> None:
+    """Carte des zones chaudes et classement des 9 zones de l'image."""
+    image = outputs / f"{stem}_heatmap.png"
+    zones = [row for row in read_csv_rows(outputs / f"{stem}_zones.csv") if float(row["part_du_temps"]) > 0]
+    if not image.is_file() or not zones:
+        return
+    section("Zones chaudes")
+    left, right = st.columns([3, 2])
+    with left.container(border=True):
+        st.image(str(image), caption="Plus c'est jaune, plus les clients y restent longtemps", width="stretch")
+    with right:
+        top = zones[0]
+        st.markdown(
+            f'<div class="card"><div class="icon">🔥</div><h3>Zone la plus fréquentée : {escape(top["zone"])}</h3>'
+            f'<p>{float(top["part_du_temps"]) * 100:.0f} % du temps de présence, '
+            f'{escape(top["personnes"])} personne(s). C\'est là qu\'il faut placer '
+            "les produits mis en avant ou les promotions.</p></div>",
+            unsafe_allow_html=True,
+        )
+        bars(
+            [(row["zone"].capitalize(), float(row["part_du_temps"]), f'{row["personnes"]} pers.') for row in zones[:5]],
+            "{:.0%}",
+        )
+
+
 def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProcess) -> None:
     """Tableau de bord : compteurs, présence par personne, courbe, aperçu."""
     people = read_csv_rows(outputs / f"{stem}_people.csv")
@@ -726,6 +757,7 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
     curve = on_screen_curve(trajectories)
     presences = [float(row["Présence (s)"]) for row in summary]
     returns = log.count("re-identifiee") + log.count("rattachee") + log.count("reconnue :")
+    st.session_state["clients"] = len(summary)
 
     section("Tableau de bord")
     m1, m2, m3, m4 = st.columns(4)
@@ -784,6 +816,8 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
         if (outputs / f"{stem}_trajectories.png").is_file():
             st.image(str(outputs / f"{stem}_trajectories.png"), caption="Chemin du centre de chaque visage")
 
+    heat_zones(outputs, stem)
+
     for line in log.splitlines():
         if "Aucun visage depuis" in line:
             st.warning(line.split(" | ")[-1])
@@ -793,13 +827,14 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
     if timing:
         st.caption(timing.split("INFO | src.inference | ")[-1])
 
-    downloads = st.columns(3)
+    downloads = st.columns(4)
     for column, (label, name) in zip(
         downloads,
         [
             ("Vidéo annotée (MP4)", f"{stem}.mp4"),
             ("Trajectoires (CSV)", f"{stem}_trajectories.csv"),
             ("Personnes (CSV)", f"{stem}_people.csv"),
+            ("Zones chaudes (CSV)", f"{stem}_zones.csv"),
         ],
         strict=True,
     ):
@@ -927,7 +962,9 @@ def ocr_page() -> None:
         show_log(process)
         return
     result = json.loads(result_path.read_text(encoding="utf-8"))
+    remember_ticket(ticket_from_result(upload.name, result))
     ocr_result(result, document, result_path, upload.name)
+    st.caption("Ticket ajouté au bilan du point de vente (page Bilan).")
     show_log(process)
     footer()
 
@@ -986,8 +1023,154 @@ def ocr_result(result: dict, document: Path, result_path: Path, name: str) -> No
     )
 
 
+
 # ---------------------------------------------------------------------------
-# Page 3 : résultats et méthode
+# Page 3 : bilan du point de vente (clients + tickets)
+# ---------------------------------------------------------------------------
+
+TEST_RECEIPTS = OCR_DIR / "data" / "test_receipts"
+
+
+def remember_ticket(ticket: Ticket) -> None:
+    """Garde le ticket pour le bilan (un même fichier n'est compté qu'une fois)."""
+    tickets: dict[str, Ticket] = st.session_state.setdefault("tickets", {})
+    tickets[ticket.name] = ticket
+
+
+def read_tickets(files: list[tuple[str, bytes]]) -> list[Ticket]:
+    """Lit plusieurs tickets d'un coup : un seul appel à l'OCR sur un dossier."""
+    work = Path(tempfile.mkdtemp(prefix="bilan_"))
+    folder = work / "tickets"
+    folder.mkdir()
+    for name, data in files:
+        (folder / Path(name).name).write_bytes(data)
+    outputs = work / "outputs"
+    outputs.mkdir()
+    config = config_with_outputs(OCR_DIR, outputs)
+    args = ["--config", str(config), "--input", str(folder), "--mode", "hybrid", "--output", str(outputs)]
+    process = run_cli(OCR_DIR, args, timeout=1800)
+    tickets = []
+    for path in sorted(outputs.glob("document_*.json")):
+        result = json.loads(path.read_text(encoding="utf-8"))
+        tickets.append(ticket_from_result(Path(str(result.get("source") or path.name)).name, result))
+    if process.returncode != 0 and not tickets:
+        st.error("La lecture des tickets a échoué (Tesseract installé ?).")
+        show_log(process)
+    return tickets
+
+
+def store_page() -> None:
+    """Bilan : taux de conversion, panier moyen, chiffre d'affaires."""
+    inject_css()
+    hero(
+        "Les deux outils réunis",
+        "Bilan du point de vente",
+        "Combien de visiteurs achètent, et pour combien ? Le nombre de clients vient de la "
+        "page <b>Clients</b>, les montants des tickets lus dans la page <b>Tickets</b> "
+        "ou déposés ici.",
+        small=True,
+    )
+    tickets: dict[str, Ticket] = st.session_state.setdefault("tickets", {})
+    with st.container(border=True):
+        col1, col2 = st.columns([1, 2])
+        clients = col1.number_input(
+            "Clients comptés",
+            min_value=0,
+            value=int(st.session_state.get("clients", 0)),
+            step=1,
+            help="Rempli automatiquement par la dernière analyse de la page Clients ; modifiable.",
+        )
+        uploads = col2.file_uploader(
+            "Ajouter des tickets (plusieurs à la fois)",
+            type=["jpg", "jpeg", "jfif", "png", "webp", "pdf", "txt"],
+            accept_multiple_files=True,
+        )
+        b1, b2, b3 = st.columns(3)
+        read = b1.button(
+            "Lire les tickets déposés", type="primary", icon=":material/document_scanner:",
+            width="stretch", disabled=not uploads,
+        )
+        example = b2.button(
+            "Exemple : 12 tickets de test", icon=":material/science:", width="stretch",
+            help="Les tickets français générés du dépôt (qualité scan), avec 30 clients.",
+        )
+        clear = b3.button("Vider le bilan", icon=":material/delete:", width="stretch", disabled=not tickets)
+    if clear:
+        tickets.clear()
+    if read and uploads:
+        with st.spinner(f"Lecture de {len(uploads)} ticket(s)…"):
+            for ticket in read_tickets([(upload.name, upload.getvalue()) for upload in uploads]):
+                remember_ticket(ticket)
+    if example:
+        files = sorted(TEST_RECEIPTS.glob("ticket_*_scan.jpg"))
+        with st.spinner(f"Lecture de {len(files)} tickets de test…"):
+            for ticket in read_tickets([(path.name, path.read_bytes()) for path in files]):
+                remember_ticket(ticket)
+        if not st.session_state.get("clients"):
+            st.session_state["clients"] = clients = 30
+
+    if not tickets:
+        st.info(
+            "Aucun ticket pour l'instant : lisez-en dans la page Tickets, déposez-en ci-dessus "
+            "ou essayez l'exemple.",
+            icon=":material/info:",
+        )
+        footer()
+        return
+
+    summary = summarize(int(clients), list(tickets.values()))
+    money = lambda amount: format_money(amount, summary.currency)
+    section("Indicateurs")
+    m1, m2, m3, m4 = st.columns(4)
+    kpi(m1, "Taux de conversion",
+        f"{summary.conversion:.0%}" if summary.conversion is not None else "—",
+        f"{summary.tickets} achat(s) pour {summary.clients} client(s)")
+    kpi(m2, "Panier moyen", money(summary.basket) if summary.basket is not None else "—", "par ticket")
+    kpi(m3, "Chiffre d'affaires", money(summary.revenue), f"TVA {money(summary.vat)}")
+    kpi(m4, "Totaux vérifiés", f"{summary.proven_totals}/{summary.tickets}", "par les articles ou le paiement")
+    if summary.conversion is not None and summary.conversion > 1:
+        st.warning(
+            "Plus de tickets que de clients comptés : des clients n'ont pas été vus par la "
+            "caméra (de dos, hors champ), ou les tickets ne sont pas de la même période."
+        )
+    if summary.clients == 0:
+        st.caption("Indiquez le nombre de clients pour obtenir le taux de conversion.")
+    if summary.unread_totals:
+        st.warning(f"{summary.unread_totals} ticket(s) sans total lisible : hors chiffre d'affaires.")
+
+    st.write("")
+    left, right = st.columns([3, 2])
+    with left.container(border=True):
+        st.markdown("**Tickets du bilan**")
+        st.dataframe(
+            [
+                {
+                    "Fichier": ticket.name,
+                    "Société": ticket.company or "—",
+                    "Date": ticket.date or "—",
+                    "Total": ticket.total,
+                    "Paiement": PAYMENT_LABELS.get(ticket.payment or "", ticket.payment or "—"),
+                    "Vérifié": "✓" if ticket.proven else "",
+                }
+                for ticket in tickets.values()
+            ],
+            width="stretch",
+            hide_index=True,
+            column_config={"Total": st.column_config.NumberColumn("Total", format="%.2f")},
+        )
+    with right:
+        st.markdown("**Moyens de paiement**")
+        bars(
+            [
+                (PAYMENT_LABELS.get(name, name.capitalize()), count / summary.tickets, f"{count} ticket(s)")
+                for name, count in summary.payments.items()
+            ],
+            "{:.0%}",
+        )
+    footer()
+
+# ---------------------------------------------------------------------------
+# Page 4 : résultats et méthode
 # ---------------------------------------------------------------------------
 
 
@@ -1072,6 +1255,7 @@ PAGES = {
     "accueil": st.Page(home_page, title="Accueil", icon=":material/home:", default=True),
     "clients": st.Page(face_page, title="Clients", icon=":material/groups:", url_path="clients"),
     "tickets": st.Page(ocr_page, title="Tickets", icon=":material/receipt_long:", url_path="tickets"),
+    "bilan": st.Page(store_page, title="Bilan", icon=":material/storefront:", url_path="bilan"),
     "resultats": st.Page(
         results_page, title="Résultats", icon=":material/insights:", url_path="resultats"
     ),

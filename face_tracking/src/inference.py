@@ -36,6 +36,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from src import heatmap
 from src.data_loader import IMAGE_EXTENSIONS, open_source
 from src.detection import create_detector
 from src.diagnostics import MissDiagnosis
@@ -170,6 +171,7 @@ def run_inference(
     first_clock: float | None = None
     processed = 0
     last_canvas: np.ndarray | None = None
+    background: np.ndarray | None = None  # première image brute : fond des zones chaudes
     window = str(config["inference"]["window_name"])
     min_frames = int(config["inference"].get("count_min_frames", 1))
     min_face = int(config["detection"].get("min_face_width", 0) or 0)
@@ -242,6 +244,8 @@ def run_inference(
                         people=people,
                     )
                 last_canvas = canvas
+                if background is None:
+                    background = item.image.copy()
                 if do_save and writer is None and video_path is not None:
                     writer = _open_writer(
                         video_path,
@@ -306,6 +310,13 @@ def run_inference(
             overlay = _draw_full_trajectories(last_canvas, exported, config)
             result.overlay_path = output_dir / f"{stem}_overlay.png"
             cv2.imwrite(str(result.overlay_path), overlay)
+        if background is not None:
+            heatmap.save(
+                background,
+                exported,
+                output_dir / f"{stem}_heatmap.png",
+                output_dir / f"{stem}_zones.csv",
+            )
     LOGGER.info(
         "Inference %s/%s : %.2f FPS, %s personne(s), %s ID crees, "
         "%s re-identification(s), %s doublon(s) retire(s).",

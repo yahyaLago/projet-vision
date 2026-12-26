@@ -185,20 +185,20 @@ s.addNotes("Sur les images compressées, la date passe de 17 % à 83 % grâce à
 // 8. Interface ---------------------------------------------------------------------
 pres.addSection({ title: "Produit" });
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Produit" });
-title(s, "L'interface", "Une application web locale en quatre pages");
+title(s, "L'interface", "Une application web locale en cinq pages");
 s.addImage({ path: IMG("interface.png"), x: 0.6, y: 1.9, w: 5.8, h: 4.75 });
-card(s, 6.75, 1.9, 6.0, 4.75, "Accueil · Clients · Tickets · Résultats", bullets([
-  "Tableau de bord : personnes, présence, courbe, vidéo annotée",
+card(s, 6.75, 1.9, 6.0, 4.75, "Accueil · Clients · Tickets · Bilan · Résultats", bullets([
+  "Tableau de bord : personnes, présence, zones chaudes",
+  "Bilan : taux de conversion et panier moyen",
   "Fiche de ticket : total en grand, barre de confiance par champ",
-  "Webcam en direct, vidéo, photo, PDF",
-  "Exports CSV, JSON et vidéo annotée",
+  "Webcam en direct, vidéo, photo, PDF ; exports CSV, JSON, MP4",
 ]));
-s.addNotes("Démonstration en direct : lancer la webcam, puis lire un ticket.");
+s.addNotes("Démonstration en direct : lancer la webcam, puis lire un ticket, puis ouvrir le Bilan (bouton Exemple : 40 % de conversion).");
 
 // 9. Qualité ------------------------------------------------------------------------
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Produit" });
 title(s, "Qualité logicielle", "Testé, reproductible, documenté");
-stat(s, 0.6, 1.9, 2.9, "148", "tests automatiques (visages, OCR, interface)");
+stat(s, 0.6, 1.9, 2.9, "157", "tests automatiques (visages, OCR, interface)");
 stat(s, 3.75, 1.9, 2.9, "CI", "GitHub Actions à chaque push", CYAN);
 stat(s, 6.9, 1.9, 2.9, "Docker", "installation en une commande", GREEN);
 stat(s, 10.05, 1.9, 2.7, "MIT", "licence libre", AMBER);
@@ -238,7 +238,7 @@ s.addText("Une caméra et un PC suffisent", { x: 0.8, y: 1.6, w: 11, h: 1.0, fon
 s.addText(bullets([
   "Suivi : IDF1 0,74 sur vidéo réelle, une personne = un numéro",
   "OCR : total juste à 89 % sur 200 tickets réels, 100 % sur photos de tickets français",
-  "Perspectives : zones chaudes du magasin, plus de vidéos annotées, OCR de l'arabe",
+  "Nouveau : zones chaudes et taux de conversion des clients",
 ]), { x: 0.8, y: 3.0, w: 10.5, h: 2.2, fontSize: 18, color: TEXT, margin: 0, paraSpaceAfter: 10,
   isTextBox: true });
 s.addText("Merci — questions ?", { x: 0.8, y: 5.6, w: 8, h: 0.6, fontSize: 24, bold: true, color: VIOLET,

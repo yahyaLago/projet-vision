@@ -28,7 +28,7 @@ Résultats principaux, tous **mesurés** sur des données annotées :
 | Personnes comptées sans / avec ré-identification | 14 → **3** (4 personnes réelles, dont une vue 2 images) |
 | OCR, 200 tickets réels SROIE : total juste | **89 %** (date 95 %, société 76 %) |
 | OCR, tickets français photographiés (12 tickets générés) | **100 %** sur société, date, total, paiement |
-| Tests automatiques | **148** (suivi 64, OCR 79, interface 5), intégration continue GitHub |
+| Tests automatiques | **157** (suivi 68, OCR 79, interface 10), intégration continue GitHub et Docker |
 
 ---
 
@@ -50,7 +50,7 @@ Le dépôt contient deux applications indépendantes et une interface qui les r�
 projet-vision/
 ├── face_tracking/     détection, suivi, ré-identification de visages
 ├── ocr_extraction/    lecture et extraction des tickets
-├── app/               interface web Streamlit (4 pages)
+├── app/               interface web Streamlit (5 pages)
 ├── scripts/           fabrication des vidéos de démonstration
 └── docs/              rapport, diaporama, images, vidéo de démonstration
 ```
@@ -186,28 +186,57 @@ Chaque modification a été vérifiée sur SROIE : une règle d'arbitrage qui fa
 
 ## 5. Interface web
 
-Une application **Streamlit** locale (http://localhost:8501), thème sombre, en quatre pages :
+Une application **Streamlit** locale (http://localhost:8501), thème sombre, en cinq pages :
 
 - **Accueil** : présentation, chiffres clés, schéma des deux chaînes, aperçu en onglets
   (vidéo de démonstration, fiche de ticket, trajectoires) ;
 - **Clients** : webcam en direct, vidéo, photo ou démonstration ; tableau de bord
   (personnes distinctes, présence moyenne, maximum simultané, retours reconnus,
   présence par personne, courbe des personnes à l'écran, vidéo annotée, trajectoires,
-  exports CSV et MP4) ;
+  **zones chaudes**, exports CSV et MP4) ;
 - **Tickets** : dépôt d'une image ou d'un PDF ; total en grand au format français,
   badge de cohérence (« Ticket cohérent » ou « Total prouvé »), une tuile par champ avec
   barre de confiance et ligne source, articles, texte lu, export JSON ;
+- **Bilan** : les deux modules réunis (voir 5.2) ;
 - **Résultats** : toutes les mesures ci-dessus et les limites.
+
+### 5.1 Zones chaudes
+
+Chaque image où un visage numéroté est vu dépose une tache de chaleur à la position de
+son centre, de la taille du visage ; la carte est lissée puis posée sur la première image
+de la scène. L'image est aussi découpée en 3 × 3 zones : pour chacune, la part du temps
+de présence et le nombre de personnes passées (`<det>_<trk>_heatmap.png` et `_zones.csv`).
+Le commerçant voit où les clients s'arrêtent, donc où placer les promotions. Les
+fragments en période d'essai (fausses détections) ne comptent pas. Sur la vidéo de
+démonstration, la personne restée à gauche occupe 62 % du temps, celle qui passe à
+droite 38 %.
+
+### 5.2 Bilan du point de vente
+
+C'est ce qui relie les deux modules. Le nombre de clients vient de la dernière analyse,
+les montants des tickets lus (un par un ou plusieurs à la fois). L'interface calcule :
+
+- **taux de conversion** = tickets ÷ clients : la part des visiteurs qui achètent ;
+- **panier moyen** = chiffre d'affaires ÷ tickets dont le total est lisible ;
+- chiffre d'affaires, TVA, totaux vérifiés, répartition des moyens de paiement.
+
+Un ticket sans total compte comme un achat, mais pas dans le chiffre d'affaires, et il
+est signalé. Une conversion supérieure à 100 % est signalée aussi (clients non vus par la
+caméra, ou tickets d'une autre période). L'exemple intégré (12 tickets de test, 30
+clients) donne une conversion de 40 %.
 
 ## 6. Qualité logicielle
 
-- **148 tests automatiques** : métriques MOT calculées à la main, garde d'identité,
+- **157 tests automatiques** : métriques MOT calculées à la main, garde d'identité,
   petits visages, photo de deux personnes, règles OCR (dates abîmées, total arbitré,
   enseigne mal lue), lecture de bout en bout de tickets générés, chargement de chaque
-  page de l'interface et clic réel sur « Lancer l'analyse ».
+  page de l'interface, clic réel sur « Lancer l'analyse » et sur l'exemple du bilan,
+  zones chaudes, calcul de la conversion et du panier moyen.
 - **Intégration continue** GitHub Actions : vérification du style (ruff) et tests à
-  chaque push, sur Linux avec Tesseract.
-- **Docker** : un `Dockerfile` est fourni (Tesseract, Poppler, modèles) pour lancer l'interface sur le port 8501 ; il n'a pas encore été testé de bout en bout.
+  chaque push, sur Linux avec Tesseract ; l'image Docker y est aussi construite, puis
+  l'interface et le suivi sont lancés dans le conteneur.
+- **Docker** : `docker build -t projet-vision .` puis `docker run -p 8501:8501 projet-vision`
+  (Tesseract, Poppler et modèles inclus), vérifié à chaque push par l'intégration continue.
 - **Licence MIT**, README détaillé par application, configuration YAML commentée.
 - **Vidéos de démonstration** reproductibles : `python scripts/make_demo_videos.py`
   (MP4 H.264, lisibles par PowerPoint).
@@ -236,7 +265,8 @@ Une application **Streamlit** locale (http://localhost:8501), thème sombre, en 
 
 ## 9. Perspectives
 
-- **Zones chaudes** du magasin à partir des trajectoires déjà exportées en CSV.
+- **Affluence par heure** et comptage d'entrées et de sorties (ligne virtuelle à la porte).
+- **Historique des tickets** (SQLite) pour un bilan par jour ou par mois.
 - **Plus de vidéos annotées** et comparaison avec un suivi de référence (ByteTrack).
 - **OCR de l'arabe** (Tesseract `ara`) pour les tickets marocains.
 - **Comptage par silhouette** (détection de personnes) pour les clients de dos.
