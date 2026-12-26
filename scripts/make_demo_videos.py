@@ -40,8 +40,8 @@ import yaml
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
-FACE_DIR = ROOT / "face_tracking"
-OCR_DIR = ROOT / "ocr_extraction"
+FACE_DIR = ROOT / "backend" / "face_tracking"
+OCR_DIR = ROOT / "backend" / "ocr_extraction"
 WIDTH, HEIGHT, FPS = 1280, 720, 25
 BACKGROUND = (11, 16, 32)  # RGB, comme l'interface
 ACCENT = (124, 92, 255)
@@ -483,18 +483,22 @@ def interface_video(out: Path, url: str) -> Path | None:
         for page, caption in pages:
             shot = Path(folder) / f"{page or 'accueil'}.png"
             image = None
-            for attempt in range(4):
+            for attempt in range(8):
                 subprocess.run(
                     [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-                     "--window-size=1440,1800", f"--virtual-time-budget={30000 + 20000 * attempt}",
+                     "--window-size=1440,1800", f"--virtual-time-budget={30000 + 15000 * (attempt % 3)}",
                      f"--user-data-dir={folder}/profile{attempt}", f"--screenshot={shot}",
                      f"{url}/{page}"],
                     check=False, capture_output=True, timeout=240,
                 )
                 image = cv2.imread(str(shot))
-                # Page chargée = thème sombre. Une capture claire est le squelette
-                # gris affiché pendant le chargement : on recommence.
-                if image is not None and float(image.mean()) < 90:
+                # Page chargée = thème sombre ET contenu. Une capture claire est le
+                # squelette gris du chargement ; une capture sombre et unie, une
+                # page pas encore dessinée : dans les deux cas, on recommence.
+                text = None if image is None else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) > 150
+                if image is not None and float(image.mean()) < 90 and int(text.sum()) > 3000:
+                    rows = np.where(text.sum(axis=1) > 0)[0]  # lignes contenant du texte
+                    image = image[: min(image.shape[0], int(rows[-1]) + 60)]  # sans le vide du bas
                     break
                 image = None
             if image is None:

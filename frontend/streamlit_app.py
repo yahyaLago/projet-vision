@@ -2,7 +2,7 @@
 
 Lancement, depuis la racine du dépôt :
 
-    streamlit run app/streamlit_app.py
+    streamlit run frontend/streamlit_app.py
 
 Le navigateur s'ouvre sur http://localhost:8501. Cinq pages, en haut :
 
@@ -42,8 +42,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from store_metrics import Ticket, summarize, ticket_from_result
 
 ROOT = Path(__file__).resolve().parents[1]
-FACE_DIR = ROOT / "face_tracking"
-OCR_DIR = ROOT / "ocr_extraction"
+FACE_DIR = ROOT / "backend" / "face_tracking"
+OCR_DIR = ROOT / "backend" / "ocr_extraction"
 FIELD_LABELS = {
     "company": "Société",
     "date": "Date",

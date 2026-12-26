@@ -2,6 +2,8 @@
 
 [![tests](https://github.com/yahyaLago/projet-vision/actions/workflows/tests.yml/badge.svg)](https://github.com/yahyaLago/projet-vision/actions/workflows/tests.yml)
 
+**Réalisé par :** Yahya Baid · Wenn Bouka · Ahmed Raoui (2026)
+
 **Cas d'usage : l'analyse d'un point de vente.** Une caméra au comptoir **compte les
 clients** distincts et mesure leur **temps de présence** ; les **tickets de caisse** sont
 lus automatiquement (société, date, total, TVA, articles). Le tout sur un simple PC,
@@ -15,16 +17,16 @@ qui tournent entièrement sur **CPU** (aucune carte graphique nécessaire), et u
 
 | Dossier | Ce que fait l'application | Entrée | Sortie |
 | --- | --- | --- | --- |
-| [`face_tracking/`](face_tracking/) | **Détecte et suit les visages** dans une vidéo. Chaque visage garde le même numéro (ID) d'une image à l'autre, même après un croisement ou une disparition, et les personnes distinctes sont comptées. | Webcam, fichier vidéo, dossier d'images ou séquence de démonstration | Fenêtre en direct, vidéo annotée `.mp4`, trajectoires `.csv`, résumé par personne `.csv`, graphique `.png` |
-| [`ocr_extraction/`](ocr_extraction/) | **Lit un reçu ou une facture** (photo ou PDF) et en extrait les informations utiles : société, date, adresse, total, n° de facture, TVA, moyen de paiement, devise, articles. | Image, PDF, texte `.txt` ou dossier | Une fiche `.json` par document et un récapitulatif `summary.csv` |
-| [`app/`](app/) | **Interface web** (Streamlit) qui regroupe les deux applications dans le navigateur. | Fichiers déposés, photo webcam | Résultats affichés et téléchargeables |
+| [`backend/face_tracking/`](backend/face_tracking/) | **Détecte et suit les visages** dans une vidéo. Chaque visage garde le même numéro (ID) d'une image à l'autre, même après un croisement ou une disparition, et les personnes distinctes sont comptées. | Webcam, fichier vidéo, dossier d'images ou séquence de démonstration | Fenêtre en direct, vidéo annotée `.mp4`, trajectoires `.csv`, résumé par personne `.csv`, graphique `.png` |
+| [`backend/ocr_extraction/`](backend/ocr_extraction/) | **Lit un reçu ou une facture** (photo ou PDF) et en extrait les informations utiles : société, date, adresse, total, n° de facture, TVA, moyen de paiement, devise, articles. | Image, PDF, texte `.txt` ou dossier | Une fiche `.json` par document et un récapitulatif `summary.csv` |
+| [`frontend/`](frontend/) | **Interface web** (Streamlit) qui regroupe les deux applications dans le navigateur. | Fichiers déposés, photo webcam | Résultats affichés et téléchargeables |
 
 Les deux applications sont **indépendantes** : on peut utiliser l'une sans l'autre.
 
 ---
 
 
-> **Soutenance :** [rapport détaillé](docs/RAPPORT.md) · [diaporama PowerPoint](docs/soutenance/soutenance_projet_vision.pptx) · [vidéo de démonstration](docs/videos/demo_suivi.mp4)
+> **Soutenance :** [rapport détaillé](docs/RAPPORT.md) · [guide fichier par fichier](docs/GUIDE_DU_PROJET.md) · [diaporama PowerPoint](docs/soutenance/soutenance_projet_vision.pptx) · [vidéo de démonstration](docs/videos/demo_suivi.mp4)
 
 ## Sommaire
 
@@ -52,7 +54,7 @@ cd projet-vision
 python -m venv .venv
 .venv\Scripts\activate            # Linux / macOS : source .venv/bin/activate
 pip install -r requirements.txt   # les deux applications + l'interface web
-streamlit run app/streamlit_app.py
+streamlit run frontend/streamlit_app.py
 ```
 
 Le navigateur s'ouvre sur <http://localhost:8501>. Pour l'OCR, il faut aussi
@@ -138,7 +140,7 @@ pour 2 personnes) :
 
 ![Trajectoires](docs/images/trajectoires.png)
 
-Détails, réglages et résultats complets : [`face_tracking/README.md`](face_tracking/README.md).
+Détails, réglages et résultats complets : [`backend/face_tracking/README.md`](backend/face_tracking/README.md).
 
 ---
 
@@ -188,14 +190,14 @@ flowchart LR
 7. **Contrôle de cohérence** : articles + remises (+ taxe) doivent redonner le total.
    Si c'est le cas, le total est confirmé ; sinon le ticket est signalé « à vérifier ».
 
-Détails, format du JSON et résultats : [`ocr_extraction/README.md`](ocr_extraction/README.md).
+Détails, format du JSON et résultats : [`backend/ocr_extraction/README.md`](backend/ocr_extraction/README.md).
 
 ---
 
 ## Interface web
 
 ```bash
-streamlit run app/streamlit_app.py
+streamlit run frontend/streamlit_app.py
 ```
 
 Cinq pages, choisies dans la barre en haut (thème sombre défini dans
@@ -206,7 +208,7 @@ Cinq pages, choisies dans la barre en haut (thème sombre défini dans
 | **Accueil** | Présentation du projet, chiffres clés mesurés, schéma des deux chaînes de traitement, aperçus. |
 | **Clients** | Choisir la source : **webcam en direct** (une fenêtre s'ouvre sur le PC, `q` pour arrêter), vidéo envoyée, séquence de démo ou photo. Réglages : détecteur, tracker, fréquence de détection, **taille minimale d'un visage** (ignorer le fond d'une salle). Résultat, un **tableau de bord** : personnes distinctes, **présence moyenne**, maximum de personnes en même temps, retours reconnus ; **présence par personne** (arrivée, départ, durée, nombre de passages) ; **courbe des personnes à l'écran** seconde par seconde ; aperçu animé, trajectoires, **zones chaudes** (carte de chaleur et classement des 9 zones de l'image : où les clients restent le plus), temps de calcul, téléchargement de la vidéo et des CSV. |
 | **Tickets** | Déposer une image ou un PDF (méthode et moteur OCR dans « Réglages avancés »). Résultat : le **total** en grand, un badge de cohérence (articles = total), une tuile par champ avec une **barre de confiance** (vert, orange, rouge) et la ligne source, la liste des articles, le texte lu, et le JSON à télécharger. |
-| **Bilan** | Les deux outils réunis : le nombre de **clients** (rempli par la dernière analyse de la page Clients) et les **tickets** (lus dans la page Tickets, ou plusieurs déposés d'un coup) donnent le **taux de conversion** (tickets ÷ clients), le **panier moyen**, le chiffre d'affaires, la TVA, le nombre de totaux vérifiés et la répartition des moyens de paiement. Bouton « Exemple » : 12 tickets de test et 30 clients. Le calcul est dans [app/store_metrics.py](app/store_metrics.py). |
+| **Bilan** | Les deux outils réunis : le nombre de **clients** (rempli par la dernière analyse de la page Clients) et les **tickets** (lus dans la page Tickets, ou plusieurs déposés d'un coup) donnent le **taux de conversion** (tickets ÷ clients), le **panier moyen**, le chiffre d'affaires, la TVA, le nombre de totaux vérifiés et la répartition des moyens de paiement. Bouton « Exemple » : 12 tickets de test et 30 clients. Le calcul est dans [frontend/store_metrics.py](frontend/store_metrics.py). |
 | **Résultats** | Mesures sur données réelles : IDF1/MOTA du suivi, apport de chaque composant (barres), exactitude de l'OCR par champ sur SROIE, limites et vie privée. |
 
 ![Interface](docs/images/interface.png)
@@ -265,7 +267,7 @@ pip install -r requirements.txt
 
 `requirements.txt` (racine) installe les dépendances des deux applications et de
 l'interface. On peut aussi n'installer qu'une application :
-`pip install -r face_tracking/requirements.txt`.
+`pip install -r backend/face_tracking/requirements.txt`.
 
 > ⚠️ **OpenCV** : il faut `opencv-contrib-python` **en version 4.x** (c'est ce que
 > demandent les `requirements.txt`). `opencv-python` seul, `opencv-python-headless`,
@@ -285,7 +287,7 @@ winget install --id oschwartz10612.Poppler -e --source winget
 
 Le programme les trouve tout seul après installation, même sans modifier le `PATH`.
 La langue française de Tesseract, souvent absente de l'installateur, est
-**téléchargée automatiquement** au premier lancement (dans `ocr_extraction/models/tessdata`,
+**téléchargée automatiquement** au premier lancement (dans `backend/ocr_extraction/models/tessdata`,
 sans droits administrateur).
 
 **Linux**
@@ -301,13 +303,13 @@ sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra poppler-utils
 
 ```bash
 pip install --no-deps easyocr
-pip install -r ocr_extraction/requirements-easyocr.txt
+pip install -r backend/ocr_extraction/requirements-easyocr.txt
 ```
 
 ### 6. (Optionnel) Reçus réels pour l'évaluation OCR
 
 ```bash
-cd ocr_extraction
+cd backend/ocr_extraction
 python scripts/download_sroie.py --count 100
 python scripts/download_sroie.py --count 100 --start 100
 ```
@@ -315,19 +317,19 @@ python scripts/download_sroie.py --count 100 --start 100
 ### 7. Modèles du suivi de visages
 
 Les poids de YuNet (~230 Ko) et du SSD (~10 Mo) se téléchargent au premier usage,
-ou à la main : `cd face_tracking` puis `python main.py --download-models`.
+ou à la main : `cd backend/face_tracking` puis `python main.py --download-models`.
 
 ---
 
 ## Lancer les applications en ligne de commande
 
-> Les commandes se lancent **depuis le dossier de l'application** (`cd face_tracking`
-> ou `cd ocr_extraction`), avec l'environnement virtuel activé.
+> Les commandes se lancent **depuis le dossier de l'application** (`cd backend/face_tracking`
+> ou `cd backend/ocr_extraction`), avec l'environnement virtuel activé.
 
 ### Suivi de visages
 
 ```bash
-cd face_tracking
+cd backend/face_tracking
 
 # Webcam en direct (fenêtre ouverte, touche « q » pour quitter)
 python main.py --source 0 --detector yunet --tracker kcf
@@ -356,12 +358,12 @@ python main.py --evaluate
 | `--config` | Autre fichier de configuration | chemin d'un `.yaml` |
 
 Tous les réglages (Kalman, apparence, ré-identification, détection adaptative,
-comptage…) sont commentés dans [`face_tracking/config/config.yaml`](face_tracking/config/config.yaml).
+comptage…) sont commentés dans [`backend/face_tracking/config/config.yaml`](backend/face_tracking/config/config.yaml).
 
 ### Extraction OCR
 
 ```bash
-cd ocr_extraction
+cd backend/ocr_extraction
 
 python main.py --input recu.jpg --mode hybrid --output outputs/run
 python main.py --input factures/ --mode rules --output outputs/lot
@@ -386,9 +388,9 @@ python main.py --evaluate
 ## Tests et intégration continue
 
 ```bash
-cd face_tracking  && pytest && ruff check src main.py tests
+cd backend/face_tracking  && pytest && ruff check src main.py tests
 cd ../ocr_extraction && pytest && ruff check src main.py tests scripts
-cd .. && pytest app/test_app.py     # l'interface web se charge sans erreur
+cd ../.. && pytest frontend               # interface web et calcul du bilan
 ```
 
 À chaque `git push`, **GitHub Actions** ([`.github/workflows/tests.yml`](.github/workflows/tests.yml))
@@ -407,44 +409,49 @@ projet-vision/
 ├── README.md                    ← ce fichier
 ├── requirements.txt             ← installe tout le projet
 ├── .github/workflows/tests.yml  ← tests automatiques sur GitHub
-├── app/
-│   └── streamlit_app.py         ← interface web (5 pages)
-├── docs/images/                 ← images de ce README
-├── face_tracking/               ← application 1 : suivi de visages
-│   ├── main.py                  ← point d'entrée en ligne de commande
-│   ├── config/config.yaml       ← TOUS les réglages, commentés
-│   ├── src/
-│   │   ├── data_loader.py       ← webcam / vidéo / images / séquence synthétique
-│   │   ├── preprocessing.py     ← correction d'éclairage
-│   │   ├── detection.py         ← détecteurs Haar, DNN et YuNet
-│   │   ├── tracking.py          ← pistes, KCF/CSRT, Kalman, apparence, ré-identification
-│   │   ├── face_embedding.py    ← empreinte de visage SFace (ré-identification)
-│   │   ├── diagnostics.py       ← explique les images sans visage
-│   │   ├── inference.py         ← boucle principale, chronométrage, comptage, exports
-│   │   ├── evaluation.py        ← précision, rappel, F1, IoU, changements d'ID
-│   │   └── utils.py             ← rectangles, IoU, configuration, journalisation
-│   ├── tests/                   ← tests pytest
-│   └── notebooks/demo.ipynb     ← démonstration pas à pas
-└── ocr_extraction/              ← application 2 : OCR de reçus et factures
-    ├── main.py
-    ├── config/config.yaml
-    ├── requirements-easyocr.txt ← dépendances du moteur EasyOCR (optionnel)
-    ├── scripts/
-    │   ├── download_sroie.py    ← télécharge des reçus réels
-    │   ├── score_rules.py       ← mesure rapide des règles
-    │   ├── compare_engines.py   ← Tesseract contre EasyOCR
-    │   └── check_consistency.py ← mesure le contrôle articles + remises = total
-    ├── src/
-    │   ├── data_loader.py       ← jeu SROIE, corpus synthétique, images et PDF
-    │   ├── preprocessing.py     ← PDF → image, binarisation, redressement
-    │   ├── ocr.py               ← moteurs Tesseract et EasyOCR
-    │   ├── extraction_rules.py  ← règles, réparation OCR, dates, TVA, paiement, articles, cohérence
-    │   ├── line_classifier.py   ← classifieur de lignes
-    │   ├── extractor.py         ← modes rules / ml / hybrid
-    │   ├── evaluation.py        ← exact match, F1, CER/WER, ablation
-    │   └── utils.py             ← structures, Tesseract/Poppler, langues
-    ├── tests/
-    └── notebooks/demo.ipynb
+├── Dockerfile                   ← tout le projet dans une image
+├── docs/                        ← rapport, guide, diaporama, images, vidéo
+├── scripts/make_demo_videos.py  ← vidéos de soutenance
+├── frontend/                    ← FRONT-END : interface web, aucun calcul de vision
+│   ├── streamlit_app.py         ← les 5 pages
+│   ├── store_metrics.py         ← bilan : conversion, panier moyen
+│   └── test_*.py                ← tests de l'interface
+└── backend/                     ← BACK-END : les deux moteurs, utilisables seuls
+    ├── face_tracking/           ← moteur 1 : suivi de visages
+    │   ├── main.py                  ← point d'entrée en ligne de commande
+    │   ├── config/config.yaml       ← TOUS les réglages, commentés
+    │   ├── src/
+    │   │   ├── data_loader.py       ← webcam / vidéo / images / séquence synthétique
+    │   │   ├── preprocessing.py     ← correction d'éclairage
+    │   │   ├── detection.py         ← détecteurs Haar, DNN et YuNet
+    │   │   ├── tracking.py          ← pistes, KCF/CSRT, Kalman, apparence, ré-identification
+    │   │   ├── face_embedding.py    ← empreinte de visage SFace (ré-identification)
+    │   │   ├── diagnostics.py       ← explique les images sans visage
+    │   │   ├── inference.py         ← boucle principale, chronométrage, comptage, exports
+    │   │   ├── evaluation.py        ← précision, rappel, F1, IoU, changements d'ID
+    │   │   └── utils.py             ← rectangles, IoU, configuration, journalisation
+    │   ├── tests/                   ← tests pytest
+    │   └── notebooks/demo.ipynb     ← démonstration pas à pas
+    └── ocr_extraction/          ← application 2 : OCR de reçus et factures
+        ├── main.py
+        ├── config/config.yaml
+        ├── requirements-easyocr.txt ← dépendances du moteur EasyOCR (optionnel)
+        ├── scripts/
+        │   ├── download_sroie.py    ← télécharge des reçus réels
+        │   ├── score_rules.py       ← mesure rapide des règles
+        │   ├── compare_engines.py   ← Tesseract contre EasyOCR
+        │   └── check_consistency.py ← mesure le contrôle articles + remises = total
+        ├── src/
+        │   ├── data_loader.py       ← jeu SROIE, corpus synthétique, images et PDF
+        │   ├── preprocessing.py     ← PDF → image, binarisation, redressement
+        │   ├── ocr.py               ← moteurs Tesseract et EasyOCR
+        │   ├── extraction_rules.py  ← règles, réparation OCR, dates, TVA, paiement, articles, cohérence
+        │   ├── line_classifier.py   ← classifieur de lignes
+        │   ├── extractor.py         ← modes rules / ml / hybrid
+        │   ├── evaluation.py        ← exact match, F1, CER/WER, ablation
+        │   └── utils.py             ← structures, Tesseract/Poppler, langues
+        ├── tests/
+        └── notebooks/demo.ipynb
 ```
 
 **Règle commune** : aucun seuil ni chemin n'est écrit en dur dans le code. Tout se règle
@@ -506,7 +513,7 @@ chaque dossier (après `scripts/download_sroie.py` pour l'OCR).*
   webcam rejouées sur 9 donnent le bon compte. Les deux autres comptent 1 à 2
   personnes de trop (visages coupés par le bord, de profil) : le seuil a été choisi
   pour qu'une personne ne **vole jamais** le numéro d'une autre, quitte à compter un
-  doublon (détails dans `face_tracking/README.md`).
+  doublon (détails dans `backend/face_tracking/README.md`).
 - **KCF ne gère pas le changement de taille** : la détection adaptative rattrape un visage
   qui s'approche, mais seulement une fois que le tracker a décroché.
 - La séquence synthétique ne remplace pas une vraie vidéo (profils, coupures, foule).
@@ -530,7 +537,7 @@ dès qu'elles servent à identifier une personne). Ce que fait le programme :
 | --- | --- | --- |
 | Images de la caméra | En mémoire, image par image | Effacées aussitôt |
 | Empreintes de visage SFace (128 nombres) | En mémoire seulement, jamais écrites sur disque | Jusqu'à la fin du programme |
-| Vidéo annotée, enregistrement brut `_brut.avi`, CSV de positions | `face_tracking/outputs/`, **seulement avec `--save`** | Jusqu'à suppression manuelle |
+| Vidéo annotée, enregistrement brut `_brut.avi`, CSV de positions | `backend/face_tracking/outputs/`, **seulement avec `--save`** | Jusqu'à suppression manuelle |
 
 - **Tout reste sur la machine** : aucune image ni empreinte n'est envoyée sur
   Internet. Seuls les modèles sont téléchargés (une fois).
@@ -541,7 +548,7 @@ dès qu'elles servent à identifier une personne). Ce que fait le programme :
   sont jamais publiées. Les résultats chiffrés du README ont été mesurés sur des
   vidéos restées en local.
 - **Avant de filmer quelqu'un, demandez-lui son accord**, et supprimez
-  `face_tracking/outputs/` après usage (ou n'utilisez pas `--save`).
+  `backend/face_tracking/outputs/` après usage (ou n'utilisez pas `--save`).
 
 ## Problèmes fréquents
 
@@ -552,7 +559,7 @@ dès qu'elles servent à identifier une personne). Ce que fait le programme :
 | Aucune fenêtre ne s'ouvre | `--no-display` ou `inference.display: false` | Retirer l'option ou passer `--display` |
 | La webcam ne s'ouvre pas | Caméra utilisée par une autre application, ou accès bloqué par Windows | Fermer Teams/Zoom…, vérifier *Paramètres → Confidentialité → Caméra* |
 | `Tesseract OCR est introuvable dans le PATH` | Tesseract non installé | Voir [étape 4](#4-ocr-uniquement-installer-tesseract-et-poppler) |
-| `Langue Tesseract fra introuvable` | Pas d'accès Internet au premier lancement | Télécharger `fra.traineddata` dans `ocr_extraction/models/tessdata` |
+| `Langue Tesseract fra introuvable` | Pas d'accès Internet au premier lancement | Télécharger `fra.traineddata` dans `backend/ocr_extraction/models/tessdata` |
 | Erreur à l'ouverture d'un PDF | Poppler absent | Installer Poppler (étape 4) |
 | `EasyOCR n'est pas installe` | Moteur optionnel absent | Voir [étape 5](#5-optionnel-moteur-ocr-easyocr) ou `--engine tesseract` |
 | Le premier passage paraît lent | Démarrage à froid (chargement des modèles, ~0,5–1 s) | Normal ; le journal donne la durée de la première image à part |

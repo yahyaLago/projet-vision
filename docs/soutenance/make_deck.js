@@ -12,7 +12,7 @@ const NAVY = "0B1020", CARD = "141B2E", VIOLET = "7C5CFF", CYAN = "22D3EE",
 
 const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE"; // 13.33 x 7.5
-pres.author = "Yahya Baid";
+pres.author = "Yahya Baid, Wenn Bouka, Ahmed Raoui";
 pres.title = "Projet vision : analyse d'un point de vente";
 pres.theme = { headFontFace: "Calibri", bodyFontFace: "Calibri" };
 
@@ -94,7 +94,7 @@ s.addText("Analyser un magasin avec une simple caméra", { x: 0.8, y: 2.45, w: 1
   fontSize: 44, bold: true, color: WHITE, margin: 0, isTextBox: true });
 s.addText("Compter les clients, mesurer leur présence, reconnaître ceux qui reviennent, et lire les tickets de caisse — sur un PC ordinaire, sans GPU ni service en ligne.",
   { x: 0.8, y: 3.9, w: 10.5, h: 0.9, fontSize: 18, color: TEXT, margin: 0, isTextBox: true });
-s.addText("Yahya Baid · 2026", { x: 0.8, y: 5.6, w: 6, h: 0.4, fontSize: 16, color: MUTED, margin: 0,
+s.addText("Yahya Baid · Wenn Bouka · Ahmed Raoui · 2026", { x: 0.8, y: 5.6, w: 9, h: 0.4, fontSize: 16, color: MUTED, margin: 0,
   isTextBox: true });
 s.addNotes("Présenter le but en une phrase : une caméra et un PC suffisent pour savoir combien de clients passent, combien de temps ils restent, et pour lire automatiquement les tickets.");
 
@@ -118,7 +118,7 @@ s.addNotes("Deux applications indépendantes réunies dans une seule interface w
 // 3. Architecture --------------------------------------------------------------
 pres.addSection({ title: "Méthode" });
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Méthode" });
-title(s, "Architecture", "Deux chaînes de traitement, tout en local");
+title(s, "Architecture", "Back-end et front-end séparés");
 s.addText("Suivi des clients", { x: 0.6, y: 1.85, w: 6, h: 0.35, fontSize: 16, bold: true, color: VIOLET,
   margin: 0, isTextBox: true });
 steps(s, 2.25, [["Détection", "YuNet : visages et 5 points clés"], ["Suivi", "KCF + filtre de Kalman"],
@@ -129,7 +129,13 @@ s.addText("Lecture des tickets", { x: 0.6, y: 4.1, w: 6, h: 0.35, fontSize: 16, 
 steps(s, 4.5, [["Prétraitement", "agrandissement, débruitage, redressement"], ["OCR", "Tesseract, ligne par ligne"],
   ["Règles", "mots-clés, formats de date et de montant"], ["Classifieur", "filet de sécurité appris sur SROIE"],
   ["Contrôle", "trois sources pour le total"]], "0891B2");
-s.addNotes("Les deux applications ont chacune leur paquet src ; l'interface Streamlit les appelle par leur main.py.");
+s.addText([
+  { text: "backend/", options: { bold: true, color: WHITE } },
+  { text: " : les deux moteurs, utilisables seuls en ligne de commande   ·   " },
+  { text: "frontend/", options: { bold: true, color: WHITE } },
+  { text: " : l'interface web, qui appelle les moteurs et lit leurs fichiers" },
+], { x: 0.6, y: 6.2, w: 12.1, h: 0.4, fontSize: 14, color: MUTED, margin: 0, isTextBox: true });
+s.addNotes("Back-end : backend/face_tracking et backend/ocr_extraction, chacun avec son main.py, sa configuration et ses tests. Front-end : frontend/, l'interface Streamlit, qui appelle les moteurs par leur main.py et lit leurs fichiers de sortie.");
 
 // 4. Suivi -------------------------------------------------------------------
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Méthode" });

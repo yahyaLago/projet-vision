@@ -5,7 +5,7 @@ numéro de facture, et champs complémentaires (TVA, moyen de paiement, devise, 
 des articles). Tout le calcul tourne sur CPU. Les résultats sont mesurés sur de
 **vrais tickets** du jeu SROIE (ICDAR 2019).
 
-![Exemple sur un reçu réel](../docs/images/exemple_ocr.png)
+![Exemple sur un reçu réel](../../docs/images/exemple_ocr.png)
 
 ## Objectif
 
@@ -47,7 +47,7 @@ Aucun seuil n'est écrit dans le code : tout est dans `config/config.yaml`, comm
 ## Installation
 
 ```bash
-cd ocr_extraction
+cd backend/ocr_extraction
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt

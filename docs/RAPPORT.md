@@ -1,8 +1,9 @@
 # Rapport de projet : analyse d'un point de vente par vision par ordinateur
 
-**Auteur :** Yahya Baid · **Année :** 2026
+**Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · **Année :** 2026
 **Dépôt :** https://github.com/yahyaLago/projet-vision
 **Diaporama de soutenance :** [docs/soutenance/soutenance_projet_vision.pptx](soutenance/soutenance_projet_vision.pptx)
+**Guide fichier par fichier :** [docs/GUIDE_DU_PROJET.md](GUIDE_DU_PROJET.md)
 
 ---
 
@@ -44,21 +45,25 @@ comptage professionnel. L'objectif est un outil :
 
 ## 2. Architecture générale
 
-Le dépôt contient deux applications indépendantes et une interface qui les réunit :
+Le dépôt sépare le **back-end** (le calcul) du **front-end** (l'interface) :
 
 ```
 projet-vision/
-├── face_tracking/     détection, suivi, ré-identification de visages
-├── ocr_extraction/    lecture et extraction des tickets
-├── app/               interface web Streamlit (5 pages)
-├── scripts/           fabrication des vidéos de démonstration
-└── docs/              rapport, diaporama, images, vidéo de démonstration
+├── backend/
+│   ├── face_tracking/     moteur 1 : détection, suivi, ré-identification, zones chaudes
+│   └── ocr_extraction/    moteur 2 : lecture et extraction des tickets
+├── frontend/              interface web Streamlit (5 pages) et calcul du bilan
+├── scripts/               fabrication des vidéos de démonstration
+└── docs/                  rapport, guide, diaporama, images, vidéo de démonstration
 ```
 
-Chaque application a son propre paquet `src` et son `main.py`. L'interface les
-appelle comme des programmes (sous-processus) dans un dossier temporaire, puis lit
-les fichiers produits : les deux applications restent utilisables seules, et leurs
-paquets n'entrent pas en collision.
+Chaque moteur du back-end a son propre paquet `src`, son `main.py`, sa configuration et
+ses tests : il s'utilise seul, en ligne de commande. Le front-end ne fait aucun calcul de
+vision : il appelle les moteurs comme des programmes (sous-processus) dans un dossier
+temporaire, puis lit les fichiers produits (CSV, JSON, images, vidéo). Le contrat entre
+les deux est donc un ensemble de fichiers documentés, et les deux paquets `src`
+n'entrent pas en collision. Le rôle de chaque fichier est détaillé dans le
+[guide du projet](GUIDE_DU_PROJET.md).
 
 ## 3. Module 1 : comptage et suivi des clients
 
@@ -91,7 +96,7 @@ montrait pas. Chacun a été corrigé, puis vérifié :
 **Protocole.** Deux enregistrements webcam bruts ont été annotés image par image
 (boîtes et identités), de façon semi-automatique : YuNet sur chaque image, liaison en
 morceaux par IoU ≥ 0,5, puis étiquetage des identités par un humain sur des planches
-contact (`face_tracking/scripts/annotate.py`). Les métriques **MOTA** (erreurs de
+contact (`backend/face_tracking/scripts/annotate.py`). Les métriques **MOTA** (erreurs de
 détection et changements d'identité) et **IDF1** (part des visages attribués à la
 bonne identité) sont implémentées sans dépendance (`src/mot_metrics.py`, 3 tests
 calculés à la main). Les vidéos, qui montrent de vraies personnes, restent locales.
@@ -169,7 +174,7 @@ Une date impossible ne sert plus non plus à deviner l'ordre jour/mois.
 | Société | 76 % |
 | Adresse (mot pour mot) | 54 % |
 
-**36 tickets français générés** (`ocr_extraction/scripts/make_test_receipts.py`) :
+**36 tickets français générés** (`backend/ocr_extraction/scripts/make_test_receipts.py`) :
 12 tickets (6 enseignes, 3 formats de date, espèces ou carte) en trois qualités, avec
 leur vérité. Ce sont de vraies images : rendu, inclinaison, flou, éclairage inégal,
 JPEG.
@@ -275,10 +280,10 @@ clients) donne une conversion de 40 %.
 
 ```bash
 # Installation (voir README) puis, depuis la racine :
-streamlit run app/streamlit_app.py                        # interface
-cd face_tracking && python -m pytest -q                   # 64 tests
-cd ocr_extraction && python -m pytest -q                  # 79 tests
-python ocr_extraction/scripts/score_rules.py              # SROIE (texte officiel)
-python ocr_extraction/scripts/score_test_receipts.py      # tickets français générés
+streamlit run frontend/streamlit_app.py                        # interface
+cd backend/face_tracking && python -m pytest -q                   # 64 tests
+cd backend/ocr_extraction && python -m pytest -q                  # 79 tests
+python backend/ocr_extraction/scripts/score_rules.py              # SROIE (texte officiel)
+python backend/ocr_extraction/scripts/score_test_receipts.py      # tickets français générés
 python scripts/make_demo_videos.py --out ../Videos_soutenance
 ```

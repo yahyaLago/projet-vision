@@ -1,5 +1,5 @@
 # Installe les deux applications et l'interface web en une seule commande :
 #     pip install -r requirements.txt
--r face_tracking/requirements.txt
--r ocr_extraction/requirements.txt
--r app/requirements.txt
+-r backend/face_tracking/requirements.txt
+-r backend/ocr_extraction/requirements.txt
+-r frontend/requirements.txt

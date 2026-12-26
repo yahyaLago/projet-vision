@@ -5,7 +5,7 @@ Le pipeline enchaîne un prétraitement d'éclairage, un détecteur (Haar, SSD R
 ou YuNet), un suivi multi-objets (KCF ou CSRT) renforcé par un filtre de Kalman et
 une mémoire d'apparence, puis l'export des trajectoires et le comptage des personnes.
 
-![Démonstration](../docs/images/demo_suivi.gif)
+![Démonstration](../../docs/images/demo_suivi.gif)
 
 ## Objectif
 
@@ -67,7 +67,7 @@ numéro quand il réapparaît. Plusieurs mécanismes, tous réglables dans `conf
 Sur la séquence de démonstration (deux visages qui se croisent), on passe de
 **3 identifiants pour 2 personnes** à **2 identifiants pour 2 personnes** :
 
-![Trajectoires](../docs/images/trajectoires.png)
+![Trajectoires](../../docs/images/trajectoires.png)
 
 ### Sur une vraie webcam : pourquoi SFace
 
@@ -160,7 +160,7 @@ Python 3.10 ou plus récent. **OpenCV 5 a retiré KCF et CSRT** : il faut
 OpenCV ≥ 4.5.4.
 
 ```bash
-cd face_tracking
+cd backend/face_tracking
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt

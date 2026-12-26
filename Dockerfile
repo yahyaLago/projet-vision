@@ -2,7 +2,7 @@
 #
 #   docker build -t projet-vision .
 #   docker run -p 8501:8501 projet-vision          # interface web
-#   docker run projet-vision python face_tracking/main.py --source synthetic --no-display --save
+#   docker run projet-vision python backend/face_tracking/main.py --source synthetic --no-display --save
 #
 # La webcam n'est pas accessible depuis un conteneur sous Windows/macOS :
 # pour le suivi en direct, lancer l'application hors Docker.
@@ -18,14 +18,14 @@ RUN apt-get update \
 
 WORKDIR /projet
 COPY requirements.txt ./
-COPY face_tracking/requirements.txt face_tracking/
-COPY ocr_extraction/requirements.txt ocr_extraction/
-COPY app/requirements.txt app/
+COPY backend/face_tracking/requirements.txt backend/face_tracking/
+COPY backend/ocr_extraction/requirements.txt backend/ocr_extraction/
+COPY frontend/requirements.txt frontend/
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 # Modèles YuNet, SFace et SSD (~40 Mo), pour ne pas les télécharger au lancement.
-RUN cd face_tracking && python main.py --download-models
+RUN cd backend/face_tracking && python main.py --download-models
 
 EXPOSE 8501
-CMD ["streamlit", "run", "app/streamlit_app.py", "--server.address=0.0.0.0", "--server.headless=true"]
+CMD ["streamlit", "run", "frontend/streamlit_app.py", "--server.address=0.0.0.0", "--server.headless=true"]

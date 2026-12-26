@@ -41,7 +41,7 @@ def test_each_page_loads_without_error(function: str, title: str) -> None:
 def test_demo_analysis_shows_dashboard() -> None:
     """Clic réel sur « Lancer l'analyse » (démonstration) : tableau de bord sans erreur."""
     pytest.importorskip("cv2")
-    face_models = APP.parents[1] / "face_tracking" / "models"
+    face_models = APP.parents[1] / "backend" / "face_tracking" / "models"
     if not (face_models / "face_detection_yunet_2023mar.onnx").is_file():
         pytest.skip("Modèles absents (python main.py --download-models).")
     script = PAGE_SCRIPT.format(folder=str(APP.parent), function="face_page")

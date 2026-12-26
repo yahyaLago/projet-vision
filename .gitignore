@@ -7,20 +7,20 @@ __pycache__/
 *.pyc
 
 # Poids et sorties générés
-face_tracking/models/*
-!face_tracking/models/.gitkeep
-face_tracking/outputs/**
-!face_tracking/outputs/.gitkeep
-ocr_extraction/models/*
-!ocr_extraction/models/.gitkeep
-ocr_extraction/outputs/**
-!ocr_extraction/outputs/.gitkeep
+backend/face_tracking/models/*
+!backend/face_tracking/models/.gitkeep
+backend/face_tracking/outputs/**
+!backend/face_tracking/outputs/.gitkeep
+backend/ocr_extraction/models/*
+!backend/ocr_extraction/models/.gitkeep
+backend/ocr_extraction/outputs/**
+!backend/ocr_extraction/outputs/.gitkeep
 
 # Jeux de données volumineux (à télécharger, non versionnés)
 data/
 # Tickets de test générés (images synthétiques, sans donnée personnelle) : versionnés.
-!ocr_extraction/data/
-ocr_extraction/data/*
-!ocr_extraction/data/test_receipts/
+!backend/ocr_extraction/data/
+backend/ocr_extraction/data/*
+!backend/ocr_extraction/data/test_receipts/
 *.caffemodel
 *.mp4

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [face_tracking, ocr_extraction]
+        project: [backend/face_tracking, backend/ocr_extraction]
         python-version: ["3.11", "3.13"]
     defaults:
       run:
@@ -30,7 +30,7 @@ jobs:
       # Tesseract et Poppler ne sont pas des paquets pip : on les installe
       # avec apt pour que les tests OCR sur image puissent tourner.
       - name: Outils systeme (OCR)
-        if: matrix.project == 'ocr_extraction'
+        if: matrix.project == 'backend/ocr_extraction'
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra poppler-utils
@@ -57,11 +57,11 @@ jobs:
       - name: Dependances
         run: |
           python -m pip install --upgrade pip
-          pip install -r app/requirements.txt pyyaml pytest ruff
+          pip install -r frontend/requirements.txt pyyaml pytest ruff
       - name: Style (ruff)
-        run: ruff check app
+        run: ruff check frontend
       - name: Test de chargement
-        run: pytest -q app
+        run: pytest -q frontend
 
   # Image Docker : elle doit se construire, lancer l'interface et le suivi.
   docker:
@@ -71,7 +71,7 @@ jobs:
       - name: Construction de l'image
         run: docker build -t projet-vision .
       - name: Suivi de visages dans le conteneur (sequence synthetique)
-        run: docker run --rm projet-vision sh -c "cd face_tracking && python main.py --source synthetic --no-display --max-frames 60"
+        run: docker run --rm projet-vision sh -c "cd backend/face_tracking && python main.py --source synthetic --no-display --max-frames 60"
       - name: Interface web dans le conteneur
         run: |
           docker run -d --name vision -p 8501:8501 projet-vision
