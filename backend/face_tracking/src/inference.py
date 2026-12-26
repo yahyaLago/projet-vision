@@ -36,10 +36,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from src import heatmap
+from src import heatmap, privacy
 from src.data_loader import IMAGE_EXTENSIONS, open_source
 from src.detection import create_detector
 from src.diagnostics import MissDiagnosis
+from src.line_counter import LineCounter
 from src.preprocessing import Preprocessor
 from src.tracking import MultiFaceTracker
 from src.utils import Track, ensure_dir
@@ -162,11 +163,16 @@ def run_inference(
     writer: cv2.VideoWriter | None = None
     raw_writer: cv2.VideoWriter | None = None
     video_path = output_dir / f"{stem}.mp4" if do_save else None
+    blur = bool(config["inference"].get("blur_faces", False))
+    # Images brutes : jamais quand les visages doivent être floutés.
     record_raw = (
         do_save
         and str(source_name).isdigit()
         and bool(config["inference"].get("record_raw", False))
+        and not blur
     )
+    line_settings = config.get("counting_line") or {}
+    counter: LineCounter | None = None
     started = time.perf_counter()
     first_clock: float | None = None
     processed = 0
@@ -234,18 +240,31 @@ def run_inference(
                     frame_times[item.index] = now - first_clock
                 else:
                     frame_times[item.index] = item.index / max(float(frame_source.fps or 0.0), 1.0)
+                if line_settings.get("enabled") and counter is None:
+                    counter = LineCounter(line_settings, item.image.shape[1], item.image.shape[0])
+                if counter is not None:
+                    counter.update(active, item.index)
                 with timer("dessin"):
                     people = count_people(list(tracker.archived) + list(tracker.tracks), min_frames)
+                    # Floutage : sur l'image enregistrée seulement, le calcul
+                    # (détection, empreinte) a déjà été fait sur l'image nette.
+                    shown = (
+                        privacy.blur_faces(item.image, [t.bbox.as_int_tuple() for t in active])
+                        if blur
+                        else item.image
+                    )
                     canvas = _draw(
-                        item.image,
+                        shown,
                         active,
                         config,
                         _elapsed_fps(started, processed + 1),
                         people=people,
                     )
+                    if counter is not None:
+                        counter.draw(canvas)
                 last_canvas = canvas
                 if background is None:
-                    background = item.image.copy()
+                    background = shown.copy()
                 if do_save and writer is None and video_path is not None:
                     writer = _open_writer(
                         video_path,
@@ -310,6 +329,10 @@ def run_inference(
             overlay = _draw_full_trajectories(last_canvas, exported, config)
             result.overlay_path = output_dir / f"{stem}_overlay.png"
             cv2.imwrite(str(result.overlay_path), overlay)
+        if counter is not None:
+            counter.save(output_dir / f"{stem}_passages.csv", frame_times)
+            entries, exits = counter.counts()
+            LOGGER.info("Passages de la ligne : %s entree(s), %s sortie(s).", entries, exits)
         if background is not None:
             heatmap.save(
                 background,

@@ -148,8 +148,9 @@ def open_source(source: str, config: dict, max_frames: int = 0) -> FrameSource:
     """Ouvre une webcam, une vidéo, un dossier ou la séquence synthétique.
 
     Args:
-        source: ``synthetic``, indice de webcam (``"0"``), chemin vidéo,
-            photo seule ou dossier d'images.
+        source: ``synthetic``, ``scene`` (démonstration à deux visages
+            publics, voir ``src.demo_scene``), indice de webcam (``"0"``),
+            chemin vidéo, photo seule ou dossier d'images.
         config: Configuration complète.
         max_frames: Limite de frames. 0 reprend ``inference.max_frames``.
 
@@ -166,6 +167,11 @@ def open_source(source: str, config: dict, max_frames: int = 0) -> FrameSource:
         frames = build_synthetic_sequence(config)
         fps = float(config["inference"]["output_video_fps"])
         return FrameSource(frames=frames, max_frames=limit, fps=fps, name="synthetic")
+
+    if key.lower() == "scene":
+        from src.demo_scene import build_scene  # import local : évite une dépendance circulaire
+
+        key = str(build_scene(config, resolve_path(config["paths"]["outputs_dir"]) / "scene_demo.avi"))
 
     if key.isdigit():
         capture = cv2.VideoCapture(int(key))

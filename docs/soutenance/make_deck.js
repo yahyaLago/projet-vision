@@ -212,10 +212,28 @@ card(s, 6.75, 1.9, 6.0, 4.75, "Accueil · Clients · Tickets · Bilan · Résult
 ]));
 s.addNotes("Démonstration en direct : lancer la webcam, puis lire un ticket, puis ouvrir le Bilan (bouton Exemple : 40 % de conversion).");
 
-// 9. Qualité ------------------------------------------------------------------------
+// 9. Nouvelles fonctions ------------------------------------------------------------
+s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Produit" });
+title(s, "Pour le commerçant", "Entrées, historique, démo en un clic");
+s.addImage({ path: IMG("ligne_floutage.png"), x: 0.6, y: 1.9, w: 5.6, h: 3.15,
+  altText: "Vidéo de démonstration avec la ligne de comptage cyan et les visages pixellisés" });
+s.addText("Ligne de comptage : 2 entrées, 1 sortie (exact) · visages floutés", { x: 0.6, y: 5.15, w: 5.6,
+  h: 0.4, fontSize: 12, color: MUTED, margin: 0, isTextBox: true });
+card(s, 6.5, 1.9, 6.25, 4.75, "Sept fonctions ajoutées", bullets([
+  "Entrées et sorties à une ligne virtuelle",
+  "Floutage automatique des visages exportés",
+  "Historique SQLite : bilan par jour, export Excel",
+  "Affluence par heure et heure de pointe",
+  "Tickets marocains : arabe, dirham (MAD)",
+  "Démo en un clic : vidéo + 12 tickets + bilan",
+  "Thème clair ou sombre, version téléphone",
+]), CYAN);
+s.addNotes("Montrer le bouton Démo en un clic de l'accueil : en une minute, la vidéo est analysée, les 12 tickets lus et le bilan s'ouvre avec une semaine d'historique d'exemple (affluence par heure).");
+
+// 10. Qualité ------------------------------------------------------------------------
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Produit" });
 title(s, "Qualité logicielle", "Testé, reproductible, documenté");
-stat(s, 0.6, 1.9, 2.9, "157", "tests automatiques (visages, OCR, interface)");
+stat(s, 0.6, 1.9, 2.9, "178", "tests automatiques (visages, OCR, interface)");
 stat(s, 3.75, 1.9, 2.9, "CI", "GitHub Actions à chaque push", CYAN);
 stat(s, 6.9, 1.9, 2.9, "Docker", "installation en une commande", GREEN);
 stat(s, 10.05, 1.9, 2.7, "MIT", "licence libre", AMBER);
@@ -226,24 +244,24 @@ card(s, 0.6, 3.9, 12.15, 2.7, "Méthode de travail", bullets([
 ]));
 s.addNotes("Exemple : une règle d'arbitrage du total faisait perdre 2 points sur SROIE ; elle a été corrigée jusqu'à retrouver 0,89.");
 
-// 10. Vie privée et limites --------------------------------------------------------------
+// 11. Vie privée et limites --------------------------------------------------------------
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Produit" });
 title(s, "Vie privée et limites", "Ce que le système fait, et ne fait pas");
 card(s, 0.6, 1.9, 5.9, 4.6, "Vie privée", bullets([
   "Tout le calcul reste sur l'ordinateur",
   "Empreintes de visage en mémoire seulement",
-  "Aucune vidéo enregistrée par défaut",
+  "Aucune vidéo enregistrée par défaut ; visages floutables",
   "En magasin : informer les clients, RGPD (donnée biométrique)",
 ]), GREEN);
 card(s, 6.85, 1.9, 5.9, 4.6, "Limites", bullets([
   "Visage de profil ou très lointain : nouveau numéro possible",
-  "OCR : texte imprimé français et anglais seulement",
+  "OCR : texte imprimé ; arabe en option, moins fiable",
   "Image très compressée : chiffres parfois illisibles",
   "Adresse exacte mot pour mot : 54 %",
 ]), AMBER);
 s.addNotes("Être honnête sur les limites montre que les résultats sont mesurés, pas choisis.");
 
-// 11. Conclusion ---------------------------------------------------------------------
+// 12. Conclusion ---------------------------------------------------------------------
 pres.addSection({ title: "Conclusion" });
 s = pres.addSlide({ sectionTitle: "Conclusion" });
 s.background = { color: NAVY };

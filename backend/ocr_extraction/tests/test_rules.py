@@ -4,6 +4,7 @@ import pytest
 
 from src.extraction_rules import (
     REGEX_SPECS,
+    extract_extra_fields,
     extract_fields,
     find_invoice,
     normalize_amount,
@@ -185,3 +186,36 @@ def test_misread_cash_does_not_override_total_confirmed_by_items() -> None:
 def test_brand_with_one_wrong_letter_and_address_is_not_company() -> None:
     text = "45 BOULEVARD VOLTAIRE\n13001 MARSEILLE\nTOTAL 4,90\nA BIENTOT CHEZ LTDL"
     assert extract_fields(lines_from_text(text), load_config())["company"].value == "Lidl"
+
+
+# --- Tickets marocains : dirham, mots-clés arabes -------------------------------
+
+
+def test_moroccan_receipt_in_dirhams() -> None:
+    text = "MARJANE MARKET\nRABAT\n12/05/2025 10:21\nLAIT 1L 7,50\nPAIN 1,20\nTOTAL 8,70 DH\nCARTE BANCAIRE"
+    lines = lines_from_text(text)
+    fields = extract_fields(lines, load_config())
+    extras = extract_extra_fields(lines)
+    assert fields["total"].value == "8.70"
+    assert fields["company"].value == "Marjane"
+    assert extras["currency"].value == "MAD"
+    assert extras["payment_method"].value == "card"
+
+
+def test_arabic_total_keyword_and_cash() -> None:
+    text = "BIM\nCASABLANCA\n03/02/2026\nسكر 12,00\nزيت 25,50\nالمجموع 37,50 درهم\nنقدا 50,00"
+    lines = lines_from_text(text)
+    fields = extract_fields(lines, load_config())
+    extras = extract_extra_fields(lines)
+    assert fields["total"].value == "37.50"
+    assert extras["currency"].value == "MAD"
+    assert extras["payment_method"].value == "cash"
+
+
+@pytest.mark.parametrize("line", ["TOTAL 10,00 MAD", "Montant 10,00 DHS", "10,00 Dirhams", "د.م. 10,00"])
+def test_dirham_spellings(line: str) -> None:
+    assert extract_extra_fields(lines_from_text(line))["currency"].value == "MAD"
+
+
+def test_dh_inside_a_word_is_not_dirham() -> None:
+    assert extract_extra_fields(lines_from_text("ADHESIF 2,00"))["currency"].value is None

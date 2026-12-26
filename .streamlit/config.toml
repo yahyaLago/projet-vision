@@ -1,12 +1,22 @@
 # Thème de l'interface (lu par « streamlit run » lancé depuis la racine du dépôt).
+# Deux palettes : sombre (par défaut) et claire. L'utilisateur choisit dans le
+# menu ⋮ > Settings > Theme ; la feuille de style suit (LIGHT_CSS).
 [theme]
-base = "dark"
+primaryColor = "#7C5CFF"
+font = "sans serif"
+baseRadius = "0.75rem"
+
+[theme.dark]
 primaryColor = "#7C5CFF"
 backgroundColor = "#0B1020"
 secondaryBackgroundColor = "#141B2E"
 textColor = "#E6E9F2"
-font = "sans serif"
-baseRadius = "0.75rem"
+
+[theme.light]
+primaryColor = "#6D4AFF"
+backgroundColor = "#F6F7FB"
+secondaryBackgroundColor = "#E9ECF5"
+textColor = "#0F172A"
 
 [server]
 headless = true

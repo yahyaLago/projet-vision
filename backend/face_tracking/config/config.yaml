@@ -192,6 +192,10 @@ inference:
   # outputs/<det>_<trk>_brut.avi (MJPG, lisible même si le programme est tué).
   # Sert à rejouer une session pour analyser un problème. Reste sur la machine.
   record_raw: true
+  # Vie privée : pixellise chaque visage dans les images ENREGISTRÉES (vidéo
+  # annotée, image de synthèse, fond des zones chaudes). Le calcul se fait sur
+  # l'image nette ; les images brutes ne sont alors jamais enregistrées.
+  blur_faces: false
   # Comptage : une piste n'est comptée comme une personne que si elle a été
   # vue sur au moins ce nombre de frames (évite de compter les fausses alertes).
   count_min_frames: 5
@@ -202,6 +206,15 @@ inference:
   diagnose_dark: 50       # luminosité moyenne (0-255) en dessous : trop sombre
   diagnose_bright: 210    # au-dessus : surexposé / contre-jour
   diagnose_flat: 20       # écart-type des gris en dessous : sans contraste
+
+# Ligne de comptage des entrées / sorties (porte du magasin), voir
+# src/line_counter.py. Un passage n'est compté que pour une personne confirmée.
+counting_line:
+  enabled: false
+  orientation: "vertical"         # vertical (ligne de haut en bas) ou horizontal
+  position: 0.5                   # 0 = bord gauche (ou haut), 1 = bord droit (ou bas)
+  entry_direction: "left_to_right"  # left_to_right, right_to_left, top_to_bottom, bottom_to_top
+  margin: 0.03                    # hystérésis : part de l'image à franchir au-delà de la ligne
 
 evaluation:
   iou_success: 0.5

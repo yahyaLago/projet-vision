@@ -69,3 +69,33 @@ def test_store_example_shows_conversion() -> None:
     assert "Taux de conversion" in html
     assert "40%" in html  # 12 tickets pour 30 clients
     assert "Panier moyen" in html
+
+
+def test_one_click_demo_fills_the_store_page() -> None:
+    """Clic réel sur « Démo en un clic » : vidéo + tickets + historique, puis le bilan."""
+    import shutil
+
+    pytest.importorskip("cv2")
+    face_models = APP.parents[1] / "backend" / "face_tracking" / "models"
+    windows = Path("C:/Program Files/Tesseract-OCR/tesseract.exe")
+    if not (face_models / "face_detection_yunet_2023mar.onnx").is_file():
+        pytest.skip("Modèles absents (python main.py --download-models).")
+    if shutil.which("tesseract") is None and not windows.is_file():
+        pytest.skip("Tesseract absent.")
+    app = AppTest.from_file(str(APP), default_timeout=900).run()
+    next(button for button in app.button if "Démo" in button.label).click().run()
+    assert not app.exception, app.exception
+    assert app.session_state["demo"] is True
+    assert len(app.session_state["tickets"]) == 12
+    entries, exits = app.session_state["passages"]
+    assert entries >= 1 and exits >= 1  # la personne B sort puis revient
+    script = PAGE_SCRIPT.format(folder=str(APP.parent), function="store_page")
+    store = AppTest.from_string(script, default_timeout=120)
+    for key in ("demo", "tickets", "clients", "passages", "demo_gif"):
+        store.session_state[key] = app.session_state[key]
+    store.run()
+    assert not store.exception, store.exception
+    html = " ".join(block.value for block in store.markdown)
+    assert "Historique du point de vente" in html
+    assert "Heure de pointe" in html
+    assert "40%" in html  # 12 tickets pour 30 clients

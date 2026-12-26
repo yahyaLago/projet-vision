@@ -26,6 +26,11 @@ commerçant :
    un PDF de ticket et en tire une fiche structurée (société, date, adresse, total,
    TVA, moyen de paiement, articles), vérifiée par le calcul.
 
+Les deux sont réunis dans un **bilan du point de vente** (conversion, panier moyen),
+avec un **historique** jour par jour, l'**affluence par heure**, le comptage des
+**entrées et sorties**, le **floutage des visages**, la lecture des **tickets
+marocains** (arabe, dirham) et une **démo en un clic**.
+
 Résultats principaux, tous **mesurés** sur des données annotées :
 
 | Mesure | Valeur |
@@ -34,7 +39,8 @@ Résultats principaux, tous **mesurés** sur des données annotées :
 | Personnes comptées sans / avec ré-identification | 14 → **3** (4 personnes réelles, dont une vue 2 images) |
 | OCR, 200 tickets réels SROIE : total juste | **89 %** (date 95 %, société 76 %) |
 | OCR, tickets français photographiés (12 tickets générés) | **100 %** sur société, date, total, paiement |
-| Tests automatiques | **157** (suivi 68, OCR 79, interface 10), intégration continue GitHub et Docker |
+| Entrées / sorties à une ligne virtuelle (vidéo de démonstration) | **2 entrées, 1 sortie** : exactes |
+| Tests automatiques | **178** (suivi 75, OCR 86, interface 17), intégration continue GitHub et Docker |
 
 ---
 
@@ -57,7 +63,7 @@ projet-vision/
 ├── backend/
 │   ├── face_tracking/     moteur 1 : détection, suivi, ré-identification, zones chaudes
 │   └── ocr_extraction/    moteur 2 : lecture et extraction des tickets
-├── frontend/              interface web Streamlit (5 pages) et calcul du bilan
+├── frontend/              interface web Streamlit (5 pages), bilan et historique SQLite
 ├── scripts/               fabrication des vidéos de démonstration
 └── docs/                  rapport, guide, diaporama, images, vidéo de démonstration
 ```
@@ -130,6 +136,40 @@ choix assumé, qui évite de compter des fragments.
 
 *Figure 2 — Trajectoires des centres des visages, exportées en CSV et en image.*
 
+### 3.4 Entrées et sorties : la ligne de comptage
+
+Le nombre de personnes distinctes ne dit pas combien sont **entrées** dans le magasin.
+Une **ligne virtuelle** (verticale ou horizontale, position et sens réglables) est
+tracée sur l'image, par exemple à la porte (`src/line_counter.py`, section
+`counting_line` de la configuration). À chaque image, on regarde de quel côté de la
+ligne se trouve le centre de chaque visage suivi :
+
+- un passage d'un côté à l'autre compte une **entrée** ou une **sortie** selon le sens ;
+- une **marge d'hystérésis** (3 % de l'image) autour de la ligne évite de compter dix
+  passages quand un visage tremble juste dessus ;
+- seuls les visages **confirmés** (numérotés après la période d'essai) comptent : une
+  fausse détection ne crée pas d'entrée ;
+- grâce à la ré-identification, une personne qui ressort puis revient est comptée deux
+  fois à la ligne, mais **une seule fois** comme client.
+
+Chaque passage est exporté (`<det>_<trk>_passages.csv` : personne, image, instant, sens)
+et la ligne est dessinée en pointillés cyan avec les compteurs. Sur la vidéo de
+démonstration (la personne n° 2 entre, ressort puis revient), le résultat est exact :
+**2 entrées et 1 sortie**, pour 2 clients.
+
+### 3.5 Floutage des visages
+
+Option `inference.blur_faces` (case « Flouter les visages » dans l'interface) : chaque
+visage suivi est **pixellisé** (`src/privacy.py`, blocs de 8 × 8, marge de 15 %) dans la
+vidéo exportée, le GIF, l'aperçu et la carte des zones chaudes. Le comptage n'en dépend
+pas, puisqu'il se fait sur l'image d'origine, avant le floutage. Une vidéo de magasin peut ainsi être montrée
+sans révéler qui y passe. Limite : un visage que le détecteur ne voit pas (tête baissée)
+n'est pas flouté pendant ces quelques images.
+
+![Ligne de comptage et floutage](images/ligne_floutage.png)
+
+*Figure 3 — Vidéo de démonstration avec la ligne de comptage (pointillés cyan, compteurs en bas à droite) et les visages pixellisés.*
+
 ## 4. Module 2 : lecture des tickets de caisse
 
 ### 4.1 Chaîne de traitement
@@ -138,7 +178,8 @@ choix assumé, qui évite de compter des fragments.
    Hough) ; **agrandissement** des petites images (moins de 250 000 pixels, jusqu'à ×4).
    La binarisation est désactivée : sur 12 photos réelles, elle faisait chuter le score
    de 0,57 à 0,39 (elle efface les caractères pâles des tickets thermiques).
-2. **OCR** : Tesseract, français et anglais, ligne par ligne avec les boîtes.
+2. **OCR** : Tesseract, français et anglais (arabe en option, voir 4.5), ligne par
+   ligne avec les boîtes.
 3. **Réparation des erreurs de lecture** : `O` lu à la place de `0`, décimales coupées
    (`12. 50`), mots-clés abîmés (`T0TAL`, `Tetel`).
 4. **Règles d'extraction** : mots-clés de total classés du plus fiable au moins fiable,
@@ -204,39 +245,60 @@ Chaque modification a été vérifiée sur SROIE : une règle d'arbitrage qui fa
 
 ![Exemple de fiche extraite](images/exemple_ocr.png)
 
-*Figure 3 — Ticket généré (Marjane) et fiche extraite : société, date, total 27,60 €, paiement, articles.*
+*Figure 4 — Ticket généré (Marjane) et fiche extraite : société, date, total 27,60 €, paiement, articles.*
+
+### 4.5 Tickets marocains : arabe et dirham
+
+Beaucoup de tickets au Maroc mélangent l'arabe et le français, en dirhams. Ajouts :
+
+- **langue** « Arabe + français » dans la page Tickets (`ara+fra+eng`) : le modèle arabe
+  de Tesseract est téléchargé automatiquement la première fois (`models/tessdata`) ;
+- **devise MAD** reconnue sous toutes ses formes : `MAD`, `DH`, `DHS`, `Dirhams`, `درهم`,
+  `د.م` (mais pas « DH » au milieu d'un mot, comme `ADHESION`) ;
+- mots-clés arabes du **total** (`المبلغ الإجمالي`, `المجموع`, `الإجمالي`), de la **TVA**
+  (`الضريبة`, `ض.ق.م`) et du **paiement** (`نقدا` espèces, `بطاقة` carte) ;
+- enseignes marocaines (Marjane, BIM, Carrefour Market, Label'Vie…).
+
+Sept tests couvrent ces cas. Les scores sur SROIE et sur les tickets français générés
+sont **inchangés** (vérifiés après la modification). La lecture de l'arabe imprimé reste
+moins fiable que celle du français : c'est une option, pas le réglage par défaut.
 
 ## 5. Interface web
 
-Une application **Streamlit** locale (http://localhost:8501), thème sombre, en cinq pages :
+Une application **Streamlit** locale (http://localhost:8501), en cinq pages, avec un
+**thème sombre et un thème clair** (elle suit le réglage du système ; choix manuel dans
+le menu ⋮ > Settings) et une mise en page adaptée au **téléphone** :
 
-- **Accueil** : présentation, chiffres clés, schéma des deux chaînes, aperçu en onglets
-  (vidéo de démonstration, fiche de ticket, trajectoires) ;
+- **Accueil** : bouton **« Démo en un clic »** (voir 5.4), présentation, chiffres clés,
+  schéma des deux chaînes, aperçu en onglets (vidéo, fiche de ticket, trajectoires) ;
 - **Clients** : webcam en direct, vidéo, photo ou démonstration ; tableau de bord
   (personnes distinctes, présence moyenne, maximum simultané, retours reconnus,
-  présence par personne, courbe des personnes à l'écran, vidéo annotée, trajectoires,
-  **zones chaudes**, exports CSV et MP4) ;
-- **Tickets** : dépôt d'une image ou d'un PDF ; total en grand au format français,
-  badge de cohérence (« Ticket cohérent » ou « Total prouvé »), une tuile par champ avec
-  barre de confiance et ligne source, articles, texte lu, export JSON ;
-- **Bilan** : les deux modules réunis (voir 5.2) ;
+  **entrées, sorties et solde** à la ligne de comptage, présence par personne, courbe
+  des personnes à l'écran, vidéo annotée, trajectoires, **zones chaudes**, exports CSV
+  et MP4) ; options « ligne de comptage » et « flouter les visages » ;
+- **Tickets** : dépôt d'une image ou d'un PDF, en français, anglais ou arabe ; total en
+  grand au format français, badge de cohérence (« Ticket cohérent » ou « Total
+  prouvé »), une tuile par champ avec barre de confiance et ligne source, articles,
+  texte lu, export JSON. L'adresse à ouvrir depuis un **téléphone** sur le même Wi-Fi
+  est affichée : le bouton d'envoi y propose directement l'appareil photo ;
+- **Bilan** : les deux modules réunis et l'historique (voir 5.2 et 5.3) ;
 - **Résultats** : toutes les mesures ci-dessus et les limites.
 
 ![Page d'accueil](images/ecrans/accueil.jpg)
 
-*Figure 4 — Page d'accueil : logo, chiffres clés mesurés, les deux chaînes de traitement, l'aperçu en onglets et le bloc du projet académique (EMSI, encadrement, auteurs).*
+*Figure 5 — Page d'accueil : logo, chiffres clés mesurés, les deux chaînes de traitement, l'aperçu en onglets et le bloc du projet académique (EMSI, encadrement, auteurs).*
 
 ![Page Clients](images/ecrans/clients.jpg)
 
-*Figure 5 — Page Clients : choix de la source (webcam, vidéo, photo, démonstration) et réglages avancés.*
+*Figure 6 — Page Clients : choix de la source (webcam, vidéo, photo, démonstration) et réglages avancés.*
 
 ![Page Tickets](images/ecrans/tickets.jpg)
 
-*Figure 6 — Page Tickets : dépôt d'une image ou d'un PDF.*
+*Figure 7 — Page Tickets : dépôt d'une image ou d'un PDF.*
 
 ![Page Résultats](images/ecrans/resultats.jpg)
 
-*Figure 7 — Page Résultats : mesures sur données réelles (suivi, ablation, OCR).*
+*Figure 8 — Page Résultats : mesures sur données réelles (suivi, ablation, OCR).*
 
 ### 5.1 Zones chaudes
 
@@ -251,7 +313,7 @@ droite 38 %.
 
 ![Zones chaudes](images/zones_chaudes.jpg)
 
-*Figure 8 — Zones chaudes sur la vidéo de démonstration : 62 % du temps à gauche, 38 % à droite.*
+*Figure 9 — Zones chaudes sur la vidéo de démonstration : 62 % du temps à gauche, 38 % à droite.*
 
 ### 5.2 Bilan du point de vente
 
@@ -267,17 +329,60 @@ est signalé. Une conversion supérieure à 100 % est signalée aussi (clients n
 caméra, ou tickets d'une autre période). L'exemple intégré (12 tickets de test, 30
 clients) donne une conversion de 40 %.
 
+### 5.3 Historique et affluence par heure
+
+Un bilan d'un seul moment ne suffit pas : le commerçant veut comparer ses journées.
+Chaque analyse de la page Clients et chaque ticket lu sont donc enregistrés dans une
+base **SQLite** locale (`frontend/history.py`, fichier `frontend/data/historique.sqlite`,
+non versionné), en trois tables :
+
+| Table | Une ligne par… | Contenu |
+| --- | --- | --- |
+| `analyses` | analyse vidéo | date, source, clients, présence moyenne, entrées, sorties |
+| `visits` | personne d'une analyse | **heure d'arrivée** (début de l'analyse + instant d'apparition), présence |
+| `tickets` | ticket lu | société, date, total, TVA, paiement, devise, total vérifié |
+
+La page Bilan en tire un **bilan par jour** (clients, entrées, tickets, chiffre
+d'affaires, conversion, panier moyen), l'**affluence par heure** (arrivées de clients
+heure par heure, tous jours confondus) et l'**heure de pointe**. Tout s'exporte en un
+classeur **Excel** (bilan par jour, analyses, visiteurs, tickets) ; un bouton efface
+l'historique. Un même ticket lu deux fois le même jour n'est compté qu'une fois. Aucune
+image ni empreinte de visage n'est enregistrée : seulement des nombres et des heures.
+
+### 5.4 Démo en un clic
+
+Pour une soutenance ou un premier essai, le bouton **« Démo en un clic »** de l'accueil
+enchaîne tout, sans aucune manipulation (environ une minute) :
+
+1. analyse **réelle** de la vidéo de démonstration (deux visages publics d'OpenCV), avec
+   la ligne de comptage : 2 clients, 2 entrées, 1 sortie ;
+2. lecture **réelle** des 12 tickets de test par l'OCR ;
+3. une **semaine simulée** (affluence avec pointes à midi et en fin d'après-midi,
+   ventes tirées parmi les 12 tickets) dans une base à part (`demo.sqlite`), pour
+   montrer l'historique et l'affluence par heure ;
+4. ouverture de la page Bilan : 30 clients du jour (les 2 de la vidéo + 28 simulés),
+   12 tickets, conversion 40 %, panier moyen, historique, vidéo analysée.
+
+Un bandeau « Mode démonstration » le signale et le bouton « Quitter la démo » revient
+au vrai historique, qui n'est jamais mélangé aux données simulées.
+
+![Bilan après la démo en un clic](images/ecrans/bilan_demo.jpg)
+
+*Figure 11 — Page Bilan après « Démo en un clic » : conversion 40 %, panier moyen, tickets lus, vidéo analysée (2 entrées, 1 sortie), historique de la semaine et affluence par heure (pointe 17 h – 18 h).*
+
 ![Page Bilan](images/ecrans/bilan.jpg)
 
-*Figure 9 — Page Bilan : nombre de clients, dépôt de plusieurs tickets, bouton « Exemple ».*
+*Figure 10 — Page Bilan : nombre de clients, dépôt de plusieurs tickets, bouton « Exemple ».*
 
 ## 6. Qualité logicielle
 
-- **157 tests automatiques** : métriques MOT calculées à la main, garde d'identité,
-  petits visages, photo de deux personnes, règles OCR (dates abîmées, total arbitré,
-  enseigne mal lue), lecture de bout en bout de tickets générés, chargement de chaque
-  page de l'interface, clic réel sur « Lancer l'analyse » et sur l'exemple du bilan,
-  zones chaudes, calcul de la conversion et du panier moyen.
+- **178 tests automatiques** : métriques MOT calculées à la main, garde d'identité,
+  petits visages, photo de deux personnes, ligne de comptage (sens, tremblement,
+  fragments), floutage, règles OCR (dates abîmées, total arbitré, enseigne mal lue,
+  dirham et arabe), lecture de bout en bout de tickets générés, chargement de chaque
+  page de l'interface, clic réel sur « Lancer l'analyse », sur l'exemple du bilan et
+  sur « Démo en un clic », zones chaudes, conversion, panier moyen, historique SQLite
+  et export Excel.
 - **Intégration continue** GitHub Actions : vérification du style (ruff) et tests à
   chaque push, sur Linux avec Tesseract ; l'image Docker y est aussi construite, puis
   l'interface et le suivi sont lancés dans le conteneur.
@@ -292,6 +397,8 @@ clients) donne une conversion de 40 %.
 - Tout le calcul est local ; rien n'est envoyé sur Internet.
 - Les empreintes de visage restent en mémoire pendant l'analyse et ne sont jamais
   enregistrées ; aucune vidéo n'est sauvegardée par défaut.
+- Les visages peuvent être **floutés** dans tout ce qui est exporté (vidéo, GIF, images).
+- L'historique ne contient que des nombres et des heures, jamais d'image ni d'empreinte.
 - Les vidéos annotées de l'évaluation montrent de vraies personnes : elles ne sont pas
   publiées. La démonstration publique utilise les images d'exemple d'OpenCV.
 - Un déploiement réel en magasin demanderait d'informer les clients et de respecter le
@@ -302,8 +409,10 @@ clients) donne une conversion de 40 %.
 - Un visage de profil ou très lointain peut recevoir un nouveau numéro.
 - L'évaluation du suivi repose sur deux vidéos annotées : il en faudrait davantage, avec
   des volontaires consentants, pour des chiffres plus solides.
-- L'OCR ne lit que le texte **imprimé** en français et en anglais (pas l'écriture
-  manuscrite ni l'arabe).
+- L'OCR ne lit que le texte **imprimé** ; l'arabe est en option et moins fiable que le
+  français ; l'écriture manuscrite n'est pas lue.
+- La ligne de comptage ne voit que les visages : un client de dos qui la franchit n'est
+  pas compté ; le floutage ne couvre que les visages détectés.
 - Une image très compressée perd parfois un chiffre que rien ne permet de retrouver
   (`23,58` lu pour 23,50).
 - L'adresse exacte mot pour mot reste difficile (54 %) : une seule lettre mal lue suffit
@@ -311,19 +420,24 @@ clients) donne une conversion de 40 %.
 
 ## 9. Perspectives
 
-- **Affluence par heure** et comptage d'entrées et de sorties (ligne virtuelle à la porte).
-- **Historique des tickets** (SQLite) pour un bilan par jour ou par mois.
+Réalisé depuis la première version : affluence par heure, entrées et sorties, historique
+SQLite avec export Excel, floutage, tickets marocains, démo en un clic, thème clair et
+téléphone. Pistes suivantes :
+
+- **Comptage par silhouette** (détection de personnes) pour les clients de dos, à la
+  ligne de comptage notamment.
 - **Plus de vidéos annotées** et comparaison avec un suivi de référence (ByteTrack).
-- **OCR de l'arabe** (Tesseract `ara`) pour les tickets marocains.
-- **Comptage par silhouette** (détection de personnes) pour les clients de dos.
+- **Jeu de tickets marocains réels annotés** pour mesurer la lecture de l'arabe.
+- **Plusieurs caméras** (entrée, caisse) réunies dans le même historique.
 
 ## 10. Reproduire les résultats
 
 ```bash
 # Installation (voir README) puis, depuis la racine :
 streamlit run frontend/streamlit_app.py                        # interface
-cd backend/face_tracking && python -m pytest -q                   # 68 tests
-cd backend/ocr_extraction && python -m pytest -q                  # 79 tests
+cd backend/face_tracking && python -m pytest -q                   # 75 tests
+cd backend/ocr_extraction && python -m pytest -q                  # 86 tests
+python -m pytest -q frontend                                      # 17 tests
 python backend/ocr_extraction/scripts/score_rules.py              # SROIE (texte officiel)
 python backend/ocr_extraction/scripts/score_test_receipts.py      # tickets français générés
 python scripts/make_demo_videos.py --out ../Videos_soutenance

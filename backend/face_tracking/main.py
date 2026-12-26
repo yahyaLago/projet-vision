@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--config", default=None, help="Chemin alternatif du fichier YAML."
     )
     parser.add_argument(
-        "--source", default=None, help="synthetic, indice webcam, video ou dossier."
+        "--source", default=None, help="synthetic, scene (demonstration), indice webcam, video ou dossier."
     )
     parser.add_argument(
         "--detector",

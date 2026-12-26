@@ -24,3 +24,6 @@ backend/ocr_extraction/data/*
 !backend/ocr_extraction/data/test_receipts/
 *.caffemodel
 *.mp4
+
+# Historique SQLite de l interface (donnees locales du magasin)
+frontend/data/

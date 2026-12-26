@@ -50,6 +50,8 @@ preprocessing:
   canny_high: 150
 
 ocr:
+  # "ara+fra+eng" pour un ticket marocain en arabe : la langue manquante est
+  # téléchargée une fois dans tessdata_dir (option « Arabe » de l'interface).
   languages: "eng+fra"
   psm: 6
   oem: 3
@@ -160,8 +162,13 @@ extraction:
     - "TOTAL SALES"
     - "TOTAL AMOUNT"
     - "TOTAL AMT"
+    # Tickets marocains en arabe : « montant total », « le total », « total ».
+    - "المبلغ الإجمالي"
+    - "المجموع"
+    - "الإجمالي"
     - "TOTAL"
     - "MONTANT"
+    - "المبلغ"
     - "AMOUNT"
   # Sous-totaux : utilisés seulement si aucun vrai total n'est trouvé.
   total_keywords_weak:

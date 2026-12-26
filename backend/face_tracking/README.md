@@ -242,6 +242,7 @@ Avec `--save`, `outputs/` contient :
 | `<det>_<trk>_overlay.png` | Dernière image avec les trajectoires |
 | `<det>_<trk>_heatmap.png` | **Zones chaudes** : chaleur là où les visages numérotés restent (une tache par image vue, de la taille du visage), sur la première image de la scène, grille 3 × 3 avec le pourcentage du temps |
 | `<det>_<trk>_zones.csv` | Les 9 zones, de la plus fréquentée à la moins fréquentée : `zone, part_du_temps, personnes` ([src/heatmap.py](src/heatmap.py)) |
+| `<det>_<trk>_passages.csv` | Passages de la ligne de comptage (section `counting_line` de la config, `enabled: true`) : `person_id, track_id, frame, time_s, sens` (entree / sortie) ([src/line_counter.py](src/line_counter.py)). Option `inference.blur_faces: true` : visages pixellisés dans toutes les sorties ([src/privacy.py](src/privacy.py)). Source `--source scene` : vidéo de démonstration ([src/demo_scene.py](src/demo_scene.py)). |
 
 Une personne n'est **comptée** que si elle a été vue au moins `inference.count_min_frames`
 images (5 par défaut) : une fausse détection isolée ne gonfle pas le compte.

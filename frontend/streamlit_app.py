@@ -7,16 +7,22 @@ Lancement, depuis la racine du dépôt :
 Le navigateur s'ouvre sur http://localhost:8501. Cinq pages, en haut :
 
 - **Accueil** : présentation, chiffres clés, schéma des deux chaînes de traitement.
+- **Accueil** propose aussi une **démo en un clic** (vidéo + 12 tickets +
+  semaine d'historique d'exemple, puis ouverture du bilan).
 - **Clients** : webcam en direct, vidéo, photo ou démonstration. Tableau de
-  bord : personnes distinctes, temps de présence, courbe, vidéo annotée.
-- **Tickets** : image ou PDF d'un reçu. Fiche extraite (société, date, total,
-  TVA, paiement, articles) avec une barre de confiance par champ.
+  bord : personnes distinctes, entrées/sorties à une ligne virtuelle, temps de
+  présence, courbe, zones chaudes, vidéo annotée (visages floutables).
+- **Tickets** : image ou PDF d'un reçu (français, anglais ou arabe). Fiche
+  extraite (société, date, total, TVA, paiement, articles) avec une barre de
+  confiance par champ. Utilisable depuis un téléphone sur le même Wi-Fi.
 - **Bilan** : clients comptés et tickets lus réunis — taux de conversion,
-  panier moyen, chiffre d'affaires.
+  panier moyen, chiffre d'affaires — et **historique** SQLite (``history.py``) :
+  bilan par jour, affluence par heure, export Excel.
 - **Résultats** : mesures sur données réelles annotées et limites.
 
-Le thème sombre est dans ``.streamlit/config.toml`` (racine du dépôt), le
-reste du style dans la constante ``CSS``.
+Les deux thèmes (sombre par défaut, clair au choix dans ⋮ > Settings) sont
+dans ``.streamlit/config.toml`` (racine du dépôt), le reste du style dans les
+constantes ``CSS`` et ``LIGHT_CSS``.
 
 Pourquoi des sous-processus ? Les deux applications ont chacune un paquet
 nommé ``src`` ; les importer dans le même processus Python les ferait
@@ -28,10 +34,14 @@ produits. Chaque application reste ainsi utilisable seule.
 from __future__ import annotations
 
 import csv
+import io
 import json
+import socket
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
@@ -39,6 +49,7 @@ import streamlit as st
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import history
 from store_metrics import Ticket, summarize, ticket_from_result
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +67,7 @@ FIELD_LABELS = {
     "currency": "Devise",
 }
 PAYMENT_LABELS = {"card": "Carte", "cash": "Espèces", "cheque": "Chèque", "mobile": "Mobile"}
+LANGUAGES = {"eng+fra": "Français / anglais", "ara+fra+eng": "Arabe + français (Maroc)"}
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +107,17 @@ def config_with_outputs(project: Path, outputs: Path, overrides: dict | None = N
     path = outputs / "config.yaml"
     path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
     return path
+
+
+def lan_url(port: int = 8501) -> str:
+    """Adresse de l'interface sur le réseau local (pour un téléphone)."""
+    try:
+        with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as probe:
+            probe.connect(("10.255.255.255", 1))  # aucun paquet envoyé : choisit l'interface
+            address = probe.getsockname()[0]
+    except OSError:
+        address = "adresse-du-pc"
+    return f"http://{address}:{port}"
 
 
 def video_to_gif(video: Path, gif: Path, max_frames: int = 150, width: int = 480) -> Path | None:
@@ -295,6 +318,17 @@ header[data-testid="stHeader"] { background: rgba(11,16,32,.72); backdrop-filter
 [data-testid="stVideo"] video, [data-testid="stImage"] img { border-radius: 14px;
   box-shadow: 0 18px 40px -22px rgba(0,0,0,.9); }
 ::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: #27304A; border-radius: 6px; }
+/* ---- Petits écrans (téléphone) : une colonne, textes resserrés ---- */
+@media (max-width: 640px) {
+  .block-container { padding: 2.6rem .7rem 1rem; }
+  .hero, .hero.small { padding: 1.2rem 1.1rem; border-radius: 16px; }
+  .hero h1 { font-size: 1.55rem; } .hero.small h1 { font-size: 1.3rem; } .hero p { font-size: .95rem; }
+  .chip, .live { font-size: .72rem; margin-top: .6rem; }
+  .kpi .v { font-size: 1.55rem; } .total .v { font-size: 1.9rem; }
+  .hbar { grid-template-columns: 1fr 56px; gap: .3rem .6rem; }
+  .hbar .t { grid-column: 1 / -1; grid-row: 2; }
+  .step { flex-basis: 100%; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important;
   transition: none !important; } }
 </style>
@@ -317,9 +351,40 @@ def format_money(amount: object, currency: str | None = None) -> str:
     return f"{text} {symbol}".strip()
 
 
+# Thème clair : mêmes formes, couleurs inversées. Choisi par l'utilisateur dans
+# le menu ⋮ > Settings > Theme (les deux palettes sont dans .streamlit/config.toml).
+LIGHT_CSS = """
+<style>
+:root { --card: #FFFFFF; --card2: #F5F7FC; --border: rgba(15, 23, 42, .10); --muted: #64748B; }
+.card p, .card li, .step span { color: #334155; }
+.card, .kpi, .field, .step { box-shadow: 0 6px 20px -14px rgba(15, 23, 42, .35); }
+.kpi .v { background: linear-gradient(90deg, #6D28D9, #0891B2); -webkit-background-clip: text;
+  background-clip: text; }
+.field .v.empty, .field .e, .foot { color: #94A3B8; }
+.bar, .hbar .t { background: rgba(15, 23, 42, .08); }
+.total { background: linear-gradient(135deg, rgba(124,92,255,.14), rgba(34,211,238,.12)); }
+.total .l { color: #4338CA; } .total .v { color: #1E1B4B; } .total .e { color: #475569 !important; }
+.credits p { color: #1E293B; } .credits b { color: #4338CA; } .credits .l { color: #0891B2; }
+header[data-testid="stHeader"] { background: rgba(255,255,255,.75); border-bottom-color: rgba(15,23,42,.08); }
+[data-testid="stVideo"] video, [data-testid="stImage"] img { box-shadow: 0 18px 40px -24px rgba(15,23,42,.45); }
+::-webkit-scrollbar-thumb { background: #CBD5E1; }
+</style>
+"""
+
+
+def light_theme() -> bool:
+    """Vrai si le navigateur affiche le thème clair (choix de l'utilisateur)."""
+    try:
+        return getattr(st.context.theme, "type", None) == "light"
+    except AttributeError:  # Streamlit trop ancien
+        return False
+
+
 def inject_css() -> None:
-    """Applique la feuille de style de l'interface."""
+    """Applique la feuille de style de l'interface (et sa variante claire)."""
     st.markdown(CSS, unsafe_allow_html=True)
+    if light_theme():
+        st.markdown(LIGHT_CSS, unsafe_allow_html=True)
 
 
 def hero(kicker: str, title: str, text: str, chips: list[str] | None = None, small: bool = False) -> None:
@@ -406,7 +471,14 @@ def home_page() -> None:
         "Compter les clients, mesurer leur temps de présence et reconnaître ceux "
         "qui reviennent ; lire automatiquement les tickets de caisse. Le tout sur "
         "un PC ordinaire, sans carte graphique ni service en ligne.",
-        ["100 % local", "Sans GPU", "OpenCV · YuNet · SFace", "Tesseract OCR", "157 tests"],
+        ["100 % local", "Sans GPU", "OpenCV · YuNet · SFace", "Tesseract OCR", "178 tests"],
+    )
+    demo, demo_text = st.columns([1, 3], vertical_alignment="center")
+    if demo.button("Démo en un clic", type="primary", icon=":material/rocket_launch:", width="stretch"):
+        run_demo()
+    demo_text.caption(
+        "Analyse une vidéo de démonstration (entrées, sorties, temps de présence), lit 12 tickets "
+        "puis ouvre le bilan complet avec une semaine d'historique d'exemple. Environ une minute."
     )
     k1, k2, k3, k4 = st.columns(4)
     kpi(k1, "Suivi · IDF1", "0,74", "vidéo réelle annotée (MOTA 0,87)")
@@ -602,6 +674,34 @@ def face_page() -> None:
                 max_frames = st.slider(
                     "Nombre maximal d'images à traiter (0 = toute la vidéo)", 0, 600, 0, 50
                 )
+        with st.expander("Ligne de comptage et vie privée", icon=":material/shield_person:"):
+            col1, col2, col3, col4 = st.columns(4)
+            line_on = col1.toggle(
+                "Compter entrées et sorties", value=True,
+                help="Une ligne virtuelle (pointillés cyan) : chaque personne qui la "
+                "franchit compte une entrée ou une sortie selon le sens.",
+            )
+            orientation = col2.selectbox(
+                "Ligne", ["vertical", "horizontal"], disabled=not line_on,
+                format_func=lambda name: {"vertical": "Verticale", "horizontal": "Horizontale"}[name],
+            )
+            position = col3.slider(
+                "Position de la ligne (%)", 10, 90, 50, 5, disabled=not line_on,
+                help="Depuis la gauche (ligne verticale) ou le haut (ligne horizontale).",
+            )
+            directions = (
+                {"left_to_right": "Gauche → droite", "right_to_left": "Droite → gauche"}
+                if orientation == "vertical"
+                else {"top_to_bottom": "Haut → bas", "bottom_to_top": "Bas → haut"}
+            )
+            direction = col4.selectbox(
+                "Sens d'une entrée", list(directions), format_func=directions.get, disabled=not line_on
+            )
+            blur = st.toggle(
+                "Flouter les visages dans la vidéo exportée", value=False,
+                help="Pixellise chaque visage suivi dans la vidéo, le GIF et l'aperçu. "
+                "Le comptage ne change pas.",
+            )
         label = "Ouvrir la webcam" if live else "Lancer l'analyse"
         start = st.button(label, type="primary", icon=":material/play_arrow:", width="stretch")
     if not start:
@@ -615,6 +715,7 @@ def face_page() -> None:
         return
 
     work = Path(tempfile.mkdtemp(prefix="face_"))
+    started = datetime.now()
     if source_kind == "Vidéo":
         source = work / f"input{Path(upload.name).suffix.lower()}"
         source.write_bytes(upload.getvalue())
@@ -626,17 +727,59 @@ def face_page() -> None:
     elif live:
         source = "0"
     else:
-        source = "synthetic"
+        source = "scene"
+    line = {
+        "enabled": line_on and source_kind != "Photo",
+        "orientation": orientation,
+        "position": position / 100,
+        "entry_direction": direction,
+    }
+    message = "Webcam ouverte : appuyez sur q dans sa fenêtre pour arrêter…" if live else (
+        "Analyse en cours…"
+    )
+    with st.spinner(message):
+        outputs, process = analyze(
+            work, str(source), detector, tracker, redetect, min_face, max_frames, live, line, blur
+        )
+    stem = f"{detector}_{tracker}"
+    if process.returncode != 0:
+        st.error("Le traitement a échoué.")
+        show_log(process)
+        return
+    if source_kind == "Photo":
+        photo_dashboard(outputs, stem, process)
+    else:
+        face_dashboard(outputs, stem, process, started=started, source=source_kind)
+    footer()
+
+
+def analyze(
+    work: Path,
+    source: str,
+    detector: str = "yunet",
+    tracker: str = "kcf",
+    redetect: int = 15,
+    min_face: int = 0,
+    max_frames: int = 0,
+    live: bool = False,
+    line: dict | None = None,
+    blur: bool = False,
+) -> tuple[Path, subprocess.CompletedProcess]:
+    """Lance le moteur de suivi sur une source ; renvoie le dossier des résultats."""
     outputs = work / "outputs"
-    outputs.mkdir()
+    outputs.mkdir(exist_ok=True)
     config = config_with_outputs(
         FACE_DIR,
         outputs,
-        {"detection": {"min_face_width": min_face}, "inference": {"record_raw": False}},
+        {
+            "detection": {"min_face_width": min_face},
+            "inference": {"record_raw": False, "blur_faces": blur},
+            "counting_line": line or {"enabled": False},
+        },
     )
     args = [
         "--config", str(config),
-        "--source", str(source),
+        "--source", source,
         "--detector", detector,
         "--tracker", tracker,
         "--redetect-every", str(redetect),
@@ -644,20 +787,7 @@ def face_page() -> None:
         "--save",
         "--display" if live else "--no-display",
     ]
-    message = "Webcam ouverte : appuyez sur q dans sa fenêtre pour arrêter…" if live else (
-        "Analyse en cours…"
-    )
-    with st.spinner(message):
-        process = run_cli(FACE_DIR, args, timeout=3600 if live else 900)
-    if process.returncode != 0:
-        st.error("Le traitement a échoué.")
-        show_log(process)
-        return
-    if source_kind == "Photo":
-        photo_dashboard(outputs, f"{detector}_{tracker}", process)
-    else:
-        face_dashboard(outputs, f"{detector}_{tracker}", process)
-    footer()
+    return outputs, run_cli(FACE_DIR, args, timeout=3600 if live else 900)
 
 
 def read_csv_rows(path: Path) -> list[dict[str, str]]:
@@ -772,8 +902,18 @@ def heat_zones(outputs: Path, stem: str) -> None:
         )
 
 
-def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProcess) -> None:
-    """Tableau de bord : compteurs, présence par personne, courbe, aperçu."""
+def face_dashboard(
+    outputs: Path,
+    stem: str,
+    process: subprocess.CompletedProcess,
+    started: datetime | None = None,
+    source: str = "",
+    record: bool = True,
+) -> None:
+    """Tableau de bord : compteurs, entrées/sorties, présence, courbe, aperçu.
+
+    L'analyse est aussi ajoutée à l'historique (page Bilan) si ``record``.
+    """
     people = read_csv_rows(outputs / f"{stem}_people.csv")
     trajectories = read_csv_rows(outputs / f"{stem}_trajectories.csv")
     log = process.stdout + process.stderr
@@ -782,6 +922,18 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
     presences = [float(row["Présence (s)"]) for row in summary]
     returns = log.count("re-identifiee") + log.count("rattachee") + log.count("reconnue :")
     st.session_state["clients"] = len(summary)
+    passages_path = outputs / f"{stem}_passages.csv"
+    passages = read_csv_rows(passages_path)
+    entries = sum(row["sens"] == "entree" for row in passages)
+    exits = sum(row["sens"] == "sortie" for row in passages)
+    counting = passages_path.is_file()
+    st.session_state["passages"] = (entries, exits) if counting else None
+    if record:
+        with closing(history.connect(history_path())) as connection:
+            history.record_analysis(
+                connection, started or datetime.now(), source or "vidéo", summary,
+                entries if counting else None, exits if counting else None,
+            )
 
     section("Tableau de bord")
     m1, m2, m3, m4 = st.columns(4)
@@ -799,6 +951,12 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
         "personnes à l'écran",
     )
     kpi(m4, "Retours reconnus", returns, "numéro retrouvé au retour")
+    if counting:
+        st.write("")
+        e1, e2, e3, _spacer = st.columns(4)
+        kpi(e1, "Entrées", entries, "franchissements de la ligne")
+        kpi(e2, "Sorties", exits, "franchissements en sens inverse")
+        kpi(e3, "Solde", entries - exits, "entrées − sorties")
 
     st.write("")
     left, right = st.columns(2)
@@ -851,17 +1009,16 @@ def face_dashboard(outputs: Path, stem: str, process: subprocess.CompletedProces
     if timing:
         st.caption(timing.split("INFO | src.inference | ")[-1])
 
-    downloads = st.columns(4)
-    for column, (label, name) in zip(
-        downloads,
-        [
-            ("Vidéo annotée (MP4)", f"{stem}.mp4"),
-            ("Trajectoires (CSV)", f"{stem}_trajectories.csv"),
-            ("Personnes (CSV)", f"{stem}_people.csv"),
-            ("Zones chaudes (CSV)", f"{stem}_zones.csv"),
-        ],
-        strict=True,
-    ):
+    files = [
+        ("Vidéo annotée (MP4)", f"{stem}.mp4"),
+        ("Trajectoires (CSV)", f"{stem}_trajectories.csv"),
+        ("Personnes (CSV)", f"{stem}_people.csv"),
+        ("Zones chaudes (CSV)", f"{stem}_zones.csv"),
+        ("Passages (CSV)", f"{stem}_passages.csv"),
+    ]
+    files = [item for item in files if (outputs / item[1]).is_file()]
+    downloads = st.columns(max(1, len(files)))
+    for column, (label, name) in zip(downloads, files, strict=False):
         path = outputs / name
         if path.is_file():
             column.download_button(
@@ -939,8 +1096,19 @@ def ocr_page() -> None:
             help="Photo nette, ticket à plat, bien éclairé. Envoyez de préférence "
             "l'original plutôt qu'une image compressée par une messagerie.",
         )
+        st.caption(
+            f"📱 Depuis un téléphone sur le même Wi-Fi : ouvrez **{escape(lan_url())}/tickets** ; "
+            "le bouton d'envoi propose alors d'ouvrir l'appareil photo."
+        )
         with st.expander("Réglages avancés", icon=":material/tune:"):
-            col1, col2 = st.columns(2)
+            col1, col2, col3 = st.columns(3)
+            language = col3.selectbox(
+                "Langue du ticket",
+                list(LANGUAGES),
+                format_func=LANGUAGES.get,
+                help="Arabe : tickets marocains (المجموع, درهم). Le modèle arabe de "
+                "Tesseract est téléchargé automatiquement la première fois.",
+            )
             mode = col1.selectbox(
                 "Méthode d'extraction",
                 ["hybrid", "rules", "ml"],
@@ -970,7 +1138,7 @@ def ocr_page() -> None:
     document.write_bytes(upload.getvalue())
     outputs = work / "outputs"
     outputs.mkdir()
-    config = config_with_outputs(OCR_DIR, outputs)
+    config = config_with_outputs(OCR_DIR, outputs, {"ocr": {"languages": language}})
     args = [
         "--config", str(config),
         "--input", str(document),
@@ -1055,10 +1223,21 @@ def ocr_result(result: dict, document: Path, result_path: Path, name: str) -> No
 TEST_RECEIPTS = OCR_DIR / "data" / "test_receipts"
 
 
-def remember_ticket(ticket: Ticket) -> None:
-    """Garde le ticket pour le bilan (un même fichier n'est compté qu'une fois)."""
+def remember_ticket(ticket: Ticket, record: bool = True) -> None:
+    """Garde le ticket pour le bilan (un même fichier n'est compté qu'une fois).
+
+    Il est aussi ajouté à l'historique SQLite si ``record``.
+    """
     tickets: dict[str, Ticket] = st.session_state.setdefault("tickets", {})
     tickets[ticket.name] = ticket
+    if record:
+        with closing(history.connect(history_path())) as connection:
+            history.record_ticket(connection, ticket, datetime.now())
+
+
+def history_path() -> Path:
+    """Base d'historique en cours : la vraie, ou celle de la démonstration."""
+    return history.DEMO_PATH if st.session_state.get("demo") else history.database_path()
 
 
 def read_tickets(files: list[tuple[str, bytes]]) -> list[Ticket]:
@@ -1095,6 +1274,21 @@ def store_page() -> None:
         small=True,
     )
     tickets: dict[str, Ticket] = st.session_state.setdefault("tickets", {})
+    if st.session_state.get("demo"):
+        with st.container(border=True):
+            info, leave = st.columns([4, 1], vertical_alignment="center")
+            info.markdown(
+                "**Mode démonstration.** La vidéo de démo (deux visages publics d'OpenCV) a été "
+                "analysée pour de vrai et les 12 tickets de test lus par l'OCR. L'historique "
+                "montre une **semaine simulée** (affluence, ventes), dans une base à part ; les clients "
+                "du jour = les personnes suivies dans la vidéo + 28 visiteurs simulés."
+            )
+            if leave.button("Quitter la démo", icon=":material/logout:", width="stretch"):
+                st.session_state["demo"] = False
+                st.session_state["tickets"] = tickets = {}
+                st.session_state["clients"] = 0
+                st.session_state.pop("demo_gif", None)
+                st.rerun()
     with st.container(border=True):
         col1, col2 = st.columns([1, 2])
         clients = col1.number_input(
@@ -1129,7 +1323,7 @@ def store_page() -> None:
         files = sorted(TEST_RECEIPTS.glob("ticket_*_scan.jpg"))
         with st.spinner(f"Lecture de {len(files)} tickets de test…"):
             for ticket in read_tickets([(path.name, path.read_bytes()) for path in files]):
-                remember_ticket(ticket)
+                remember_ticket(ticket, record=False)  # exemple : hors historique
         if not st.session_state.get("clients"):
             st.session_state["clients"] = clients = 30
 
@@ -1139,6 +1333,7 @@ def store_page() -> None:
             "ou essayez l'exemple.",
             icon=":material/info:",
         )
+        history_section()
         footer()
         return
 
@@ -1191,7 +1386,138 @@ def store_page() -> None:
             ],
             "{:.0%}",
         )
+    passages = st.session_state.get("passages")
+    gif = st.session_state.get("demo_gif")
+    if passages or (gif and Path(gif).is_file()):
+        section("Dernière analyse vidéo")
+        left, right = st.columns([3, 2])
+        if gif and Path(gif).is_file():
+            with left.container(border=True):
+                st.image(gif, caption="Vidéo de démonstration analysée (ligne de comptage en cyan)")
+        if passages:
+            card(
+                right, "🚪", "Entrées et sorties",
+                f"<p><b>{passages[0]}</b> entrée(s) et <b>{passages[1]}</b> sortie(s) à la ligne "
+                "de comptage. Le nombre de clients est le nombre de personnes distinctes : "
+                "une personne qui ressort et revient n'est comptée qu'une fois.</p>",
+            )
+    history_section()
     footer()
+
+
+def history_section() -> None:
+    """Historique SQLite : bilan par jour, affluence par heure, export Excel."""
+    with closing(history.connect(history_path())) as connection:
+        if history.is_empty(connection):
+            st.caption(
+                "Historique vide : chaque analyse de la page Clients et chaque ticket lu y sont "
+                "ajoutés, pour suivre le magasin jour après jour."
+            )
+            return
+        days = history.daily_summary(connection)
+        hourly = history.hourly_traffic(connection)
+        try:
+            export, export_name = history.to_excel(connection), "historique_point_de_vente.xlsx"
+        except ImportError:  # openpyxl absent : export CSV du bilan par jour
+            buffer = io.StringIO()
+            writer = csv.DictWriter(buffer, fieldnames=list(days[0]))
+            writer.writeheader()
+            writer.writerows(days)
+            export, export_name = buffer.getvalue().encode("utf-8-sig"), "historique_par_jour.csv"
+    section("Historique du point de vente")
+    busiest = max(hourly, key=hourly.get)
+    total_visits = sum(hourly.values())
+    m1, m2, m3, m4 = st.columns(4)
+    kpi(m1, "Jours suivis", len(days), f"du {days[-1]['Jour']} au {days[0]['Jour']}")
+    kpi(m2, "Clients", sum(row["Clients"] for row in days), "toutes analyses")
+    kpi(m3, "Chiffre d'affaires", format_money(sum(row["Chiffre d'affaires"] for row in days)), "tous tickets")
+    kpi(m4, "Heure de pointe", f"{busiest} h – {busiest + 1} h" if total_visits else "—",
+        f"{hourly[busiest]} arrivée(s)" if total_visits else "")
+    st.write("")
+    left, right = st.columns([3, 2])
+    with_entries = any(row["Entrées"] is not None for row in days)
+    with left.container(border=True):
+        st.markdown("**Bilan par jour**")
+        st.dataframe(
+            [
+                {
+                    **{key: value for key, value in row.items() if key != "Entrées" or with_entries},
+                    "Conversion": None if row["Conversion"] is None else row["Conversion"] * 100,
+                }
+                for row in days
+            ],
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Chiffre d'affaires": st.column_config.NumberColumn(format="%.2f"),
+                "Panier moyen": st.column_config.NumberColumn(format="%.2f"),
+                "Conversion": st.column_config.NumberColumn(format="%.0f %%"),
+            },
+        )
+    with right.container(border=True):
+        st.markdown("**Affluence par heure** (arrivées de clients)")
+        hours = [hour for hour, count in hourly.items() if count] or [12]
+        span = range(max(0, min(hours) - 1), min(24, max(hours) + 2))
+        st.bar_chart(
+            {"Heure": [f"{hour:02d} h" for hour in span], "Arrivées": [hourly[hour] for hour in span]},
+            x="Heure", y="Arrivées", color="#22D3EE", height=260,
+        )
+    b1, b2, _spacer = st.columns([1, 1, 2])
+    b1.download_button(
+        "Exporter l'historique", export, file_name=export_name, icon=":material/download:", width="stretch"
+    )
+    if not st.session_state.get("demo") and b2.button(
+        "Effacer l'historique", icon=":material/delete_forever:", width="stretch"
+    ):
+        with closing(history.connect(history_path())) as connection:
+            history.clear(connection)
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Démonstration en un clic
+# ---------------------------------------------------------------------------
+
+
+def run_demo() -> None:
+    """Vidéo de démo + 12 tickets de test : tout le tableau de bord sans manipulation.
+
+    1. Analyse réelle de la scène publique (deux visages d'OpenCV), avec la
+       ligne de comptage ; 2. lecture réelle des 12 tickets de test par l'OCR ;
+    3. une semaine simulée dans une base à part (``frontend/data/demo.sqlite``)
+       pour montrer l'historique et l'affluence par heure.
+    """
+    work = Path(tempfile.mkdtemp(prefix="demo_"))
+    line = {"enabled": True, "orientation": "vertical", "position": 0.8, "entry_direction": "right_to_left"}
+    with st.status("Démonstration en cours…", expanded=True) as status:
+        st.write("1/3 · Analyse de la vidéo de démonstration (suivi + ligne de comptage)…")
+        outputs, process = analyze(work, "scene", line=line)
+        if process.returncode != 0:
+            status.update(label="La démonstration a échoué", state="error")
+            show_log(process)
+            return
+        stem = "yunet_kcf"
+        summary = person_summary(read_csv_rows(outputs / f"{stem}_people.csv"))
+        passages = read_csv_rows(outputs / f"{stem}_passages.csv")
+        gif = video_to_gif(outputs / f"{stem}.mp4", outputs / f"{stem}.gif", max_frames=300)
+        st.write(f"2/3 · Lecture des tickets de test ({len(summary)} personne(s) suivie(s))…")
+        files = sorted(TEST_RECEIPTS.glob("ticket_*_scan.jpg"))
+        tickets = read_tickets([(path.name, path.read_bytes()) for path in files])
+        st.write("3/3 · Historique d'exemple (une semaine simulée)…")
+        with closing(history.connect(history.DEMO_PATH)) as connection:
+            history.fill_demo(connection, tickets, summary, datetime.now())
+        status.update(label="Démonstration prête", state="complete")
+    st.session_state.update(
+        demo=True,
+        tickets={ticket.name: ticket for ticket in tickets},
+        clients=len(summary) + 28,
+        passages=(
+            sum(row["sens"] == "entree" for row in passages),
+            sum(row["sens"] == "sortie" for row in passages),
+        ),
+        demo_gif=str(gif) if gif else None,
+    )
+    st.switch_page(PAGES["bilan"])
 
 # ---------------------------------------------------------------------------
 # Page 4 : résultats et méthode
@@ -1257,8 +1583,12 @@ def results_page() -> None:
     section("Limites connues")
     st.markdown(
         "- Une personne vue de profil ou de très loin peut recevoir un nouveau numéro.\n"
-        "- L'OCR ne lit que le texte **imprimé** en français ou en anglais (pas "
-        "l'écriture manuscrite ni l'arabe).\n"
+        "- L'OCR ne lit que le texte **imprimé** (français, anglais ; arabe en option, "
+        "moins fiable) ; pas l'écriture manuscrite.\n"
+        "- La ligne de comptage ne voit que les visages : une personne de dos qui la "
+        "franchit n'est pas comptée.\n"
+        "- Le floutage suit les visages détectés : un visage manqué (tête baissée) "
+        "reste visible quelques images.\n"
         "- Une image très petite ou très compressée perd des chiffres : le total est "
         "alors retrouvé par le calcul quand c'est possible, sinon signalé."
     )

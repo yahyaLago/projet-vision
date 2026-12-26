@@ -242,13 +242,19 @@ CURRENCIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("EUR", re.compile(r"€|(?<![A-Z])EUR(?:OS?)?(?![A-Z])", re.IGNORECASE)),
     ("MYR", re.compile(r"(?<![A-Z])(?:RM|MYR)(?![A-Z])", re.IGNORECASE)),
     ("GBP", re.compile(r"£|(?<![A-Z])GBP(?![A-Z])", re.IGNORECASE)),
+    # Dirham marocain : MAD, DH, DHS, dirham(s), et en arabe درهم ou د.م.
+    ("MAD", re.compile(r"(?<![A-Z])(?:MAD|DHS?|DIRHAMS?)(?![A-Z])|درهم|د\.م", re.IGNORECASE)),
     ("USD", re.compile(r"US\$|(?<![A-Z])USD(?![A-Z])|\$", re.IGNORECASE)),
 )
 
 # Taxe : TVA (France), GST/SST (Malaisie, SROIE), VAT, TAX.
 # Positifs : "TVA 20% 3.40", "GST 6% 0.54", "TAX 1.20".
 # Négatifs : "TOTAL TTC 20.40" (TTC n'est pas une ligne de taxe), "SUBTOTAL 5.00".
-VAT_KEYWORD = re.compile(r"(?<![A-Z])(?:TVA|GST|SST|VAT|TAX(?:E)?)(?![A-Z])", re.IGNORECASE)
+VAT_KEYWORD = re.compile(
+    r"(?<![A-Z])(?:TVA|GST|SST|VAT|TAX(?:E)?)(?![A-Z])"
+    r"|الضريبة|ض\.?\s?ق\.?\s?م",  # arabe : « la taxe », abréviation de la TVA
+    re.IGNORECASE,
+)
 PERCENT = re.compile(r"\d{1,2}(?:[.,]\d{1,2})?\s?%")
 
 # Moyens de paiement : mot-clé -> valeur normalisée.
@@ -271,6 +277,10 @@ PAYMENT_METHODS: tuple[tuple[str, str], ...] = (
     ("EWALLET", "mobile"),
     ("APPLE PAY", "mobile"),
     ("GOOGLE PAY", "mobile"),
+    # Tickets marocains en arabe : « نقدا » (en espèces), « بطاقة » (carte).
+    ("نقدا", "cash"),
+    ("نقدًا", "cash"),
+    ("بطاقة", "card"),
 )
 
 # Lignes qui ne sont jamais des articles, même si elles portent un montant.

@@ -1,2 +1,4 @@
 # Interface web (Streamlit) qui regroupe les deux applications.
 streamlit>=1.40
+# Export Excel de l historique (page Bilan).
+openpyxl>=3.1

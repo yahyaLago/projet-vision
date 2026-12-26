@@ -1,4 +1,4 @@
-# Guide du projet : organisation et rôle de chaque fichier
+﻿# Guide du projet : organisation et rôle de chaque fichier
 
 **Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · 2026  
 **Encadrement :** Houda Orchi · EMSI
@@ -71,6 +71,9 @@ une photo, un dossier d'images, ou `synthetic` (séquence de démonstration).
 | `identity.py` | Mémoire des identités : galeries d'empreintes, **ré-identification** d'une personne qui revient, **garde d'identité** (empêche de voler le numéro d'un autre), **recollage** des pistes en double. |
 | `tracking.py` | Chef d'orchestre du suivi : à chaque image, détecte (toutes les N images), suit, associe, gère la **période d'essai** (un visage n'est numéroté qu'après 30 images, d'où des numéros sans trou). |
 | `inference.py` | Boucle principale : lit la source, appelle le suivi, dessine les cadres, mesure le temps, écrit les **sorties** (vidéo annotée, CSV, graphiques, zones chaudes). Sur une photo, chaque visage est compté directement. |
+| `line_counter.py` | **Ligne de comptage** : une ligne virtuelle (verticale ou horizontale) ; chaque visage confirmé qui la franchit compte une **entrée** ou une **sortie** selon le sens, avec une marge contre les tremblements. |
+| `privacy.py` | **Floutage** : pixellise les visages suivis dans tout ce qui est exporté (option `inference.blur_faces`). |
+| `demo_scene.py` | Fabrique la **vidéo de démonstration** (`--source scene`) avec deux visages publics d'OpenCV : une personne reste, l'autre entre, ressort et revient. |
 | `heatmap.py` | **Zones chaudes** : carte de chaleur des endroits où les clients restent, et classement des 9 zones de l'image (part du temps, nombre de personnes). |
 | `diagnostics.py` | Explique **pourquoi** aucun visage n'est trouvé (trop sombre, flou, visage trop petit…), affiché à l'utilisateur. |
 | `mot_metrics.py` | Mesures standard du suivi : **MOTA**, **IDF1**, changements d'identité, sans dépendance externe. |
@@ -87,6 +90,7 @@ une photo, un dossier d'images, ou `synthetic` (séquence de démonstration).
 | `<det>_<trk>_people.csv` | une ligne par personne : arrivée, départ, présence |
 | `<det>_<trk>_trajectories.png`, `_overlay.png` | graphiques des trajets |
 | `<det>_<trk>_heatmap.png`, `_zones.csv` | zones chaudes |
+| `<det>_<trk>_passages.csv` | passages de la ligne : personne, image, instant, sens (si `counting_line.enabled`) |
 
 ### Outils (`scripts/`) et tests
 
@@ -95,7 +99,7 @@ une photo, un dossier d'images, ou `synthetic` (séquence de démonstration).
 | `scripts/annotate.py` | Fabrique la vérité terrain d'une vraie vidéo (semi-automatique, étiquetage humain). |
 | `scripts/evaluate_real.py` | Mesure MOTA, IDF1 et personnes comptées sur une vidéo annotée ; ablation des briques. |
 | `scripts/stress_test.py` | Rejoue une vidéo sous perturbations (flou, bruit, sombre) et vérifie le comptage. |
-| `tests/` (68 tests) | métriques calculées à la main, association, Kalman, détection, garde d'identité, photo de deux personnes, zones chaudes… |
+| `tests/` (75 tests) | métriques calculées à la main, association, Kalman, détection, garde d'identité, photo de deux personnes, zones chaudes… |
 
 ---
 
@@ -128,7 +132,7 @@ texte ou dossier entier). Résultat : une fiche JSON par document et un CSV réc
 | `scripts/make_test_receipts.py` | Génère 12 tickets français × 3 qualités (scan, photo, WhatsApp) avec leur vérité. |
 | `scripts/score_test_receipts.py` | Lit ces tickets générés et les compare à la vérité. |
 | `data/test_receipts/` | Les 36 tickets générés et `verite.json` (aucune donnée personnelle). |
-| `tests/` (79 tests) | règles (dates, total, enseignes), chaîne complète, qualité, lecture de bout en bout de tickets générés. |
+| `tests/` (86 tests) | règles (dates, total, enseignes, **dirham et arabe**), chaîne complète, qualité, lecture de bout en bout de tickets générés. |
 
 ---
 
@@ -139,14 +143,16 @@ http://localhost:8501.
 
 | Fichier | Rôle |
 | --- | --- |
-| `streamlit_app.py` | L'interface entière, en cinq pages : **Accueil** (présentation, chiffres, aperçu en onglets), **Clients** (webcam, vidéo, photo, démo → tableau de bord : personnes, présence, courbe, zones chaudes, exports), **Tickets** (dépôt → fiche avec total, badge de vérification, tuiles par champ), **Bilan** (conversion, panier moyen, chiffre d'affaires), **Résultats** (mesures et limites). Contient aussi le style (thème, animations). |
+| `streamlit_app.py` | L'interface entière, en cinq pages : **Accueil** (présentation, chiffres, aperçu en onglets), **Clients** (webcam, vidéo, photo, démo → tableau de bord : personnes, présence, courbe, zones chaudes, exports), **Tickets** (dépôt → fiche avec total, badge de vérification, tuiles par champ), **Bilan** (conversion, panier moyen, chiffre d'affaires, historique, affluence par heure, export Excel), **Résultats** (mesures et limites). Bouton **Démo en un clic**, ligne de comptage et floutage, langue arabe, adresse pour téléphone. Contient aussi le style (thèmes clair et sombre, téléphone, animations). |
+| `history.py` | **Historique SQLite** (`frontend/data/historique.sqlite`, non versionné) : analyses, visiteurs avec heure d'arrivée, tickets ; bilan par jour, affluence par heure, export Excel, semaine simulée pour la démo (base à part). |
 | `store_metrics.py` | Calcul du **bilan du point de vente** : taux de conversion, panier moyen, chiffre d'affaires, TVA, moyens de paiement. Séparé de l'affichage pour être testé seul. |
-| `test_app.py` | Tests de l'interface : chaque page se charge, clic réel sur « Lancer l'analyse » et sur l'exemple du Bilan. |
+| `test_app.py` | Tests de l'interface : chaque page se charge, clic réel sur « Lancer l'analyse », sur l'exemple du Bilan et sur « Démo en un clic ». |
+| `test_history.py`, `conftest.py` | Tests de l'historique ; chaque test écrit dans sa propre base. |
 | `test_store_metrics.py` | Tests du calcul du bilan. |
 | `assets/` | Logo du site : icône (onglet du navigateur, barre du haut) et logo avec le nom. |
-| `requirements.txt` | Dépendances de l'interface (Streamlit). |
+| `requirements.txt` | Dépendances de l'interface (Streamlit, openpyxl pour l'export Excel). |
 
-Le thème sombre est dans `.streamlit/config.toml` (racine), lu au lancement.
+Les thèmes sombre et clair sont dans `.streamlit/config.toml` (racine), lus au lancement ; l'interface suit le réglage du système.
 
 ---
 
@@ -161,7 +167,7 @@ Le thème sombre est dans `.streamlit/config.toml` (racine), lu au lancement.
 | `docs/images/logos/` | Logo du projet pour fond clair et logos de l'EMSI (vert et blanc). |
 | `docs/make_report.py` | Régénère le Word et le PDF à partir de `RAPPORT.md` (Windows, Word installé). |
 | `docs/GUIDE_DU_PROJET.md` | Ce guide. |
-| `docs/soutenance/soutenance_projet_vision.pptx` | Diaporama de soutenance (11 diapositives, notes de l'orateur). |
+| `docs/soutenance/soutenance_projet_vision.pptx` | Diaporama de soutenance (12 diapositives, notes de l'orateur). |
 | `docs/soutenance/make_deck.js` | Programme qui fabrique le diaporama (pptxgenjs), pour le refaire après une modification. |
 | `docs/images/` (dont `ecrans/`, captures de l'interface), `docs/videos/demo_suivi.mp4` | Illustrations et vidéo de démonstration, faites uniquement avec des images publiques (exemples d'OpenCV, tickets générés). |
 | `scripts/make_demo_videos.py` | Fabrique les vidéos de soutenance (suivi, webcam, OCR, interface) en MP4 lisible par PowerPoint. |
@@ -190,9 +196,10 @@ Le thème sombre est dans `.streamlit/config.toml` (racine), lu au lancement.
    générés (100 % en scan et photo).
 5. **Interface web** : quatre pages, thème sombre, animations, tableau de bord, fiche
    de ticket ; puis la page **Bilan** et les **zones chaudes**.
-6. **Qualité** : 157 tests, intégration continue, Docker vérifié automatiquement,
+6. **Qualité** : 178 tests, intégration continue, Docker vérifié automatiquement,
    documentation, rapport, diaporama, vidéos de soutenance.
 7. **Organisation finale** : séparation `backend/` / `frontend/`.
+8. **Dernières fonctions** : entrées/sorties à une ligne virtuelle, floutage des visages, historique SQLite (bilan par jour, affluence par heure, export Excel), tickets marocains (arabe, dirham), démo en un clic, thème clair et version téléphone.
 
 ## 7. Vie privée
 
