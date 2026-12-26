@@ -223,8 +223,79 @@ div[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 18px; }
   background: linear-gradient(90deg, var(--accent), var(--accent2)); }
 .hbar .x { font-weight: 800; text-align: right; font-size: 1.05rem; }
 .foot { color: #64748B; font-size: .8rem; text-align: center; margin-top: 2.5rem; }
+
+/* ---- Mouvement : apparition en cascade, dégradé vivant, survols ---- */
+@keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes shift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; } }
+@keyframes float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-30px, 20px); } }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(52,211,153,.7); }
+  70% { box-shadow: 0 0 0 9px rgba(52,211,153,0); } 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); } }
+@keyframes shine { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+.hero { background-size: 220% 220%; animation: shift 14s ease infinite, fadeUp .6s ease both;
+  background-image: linear-gradient(120deg, #1E1B4B, #312E81 30%, #4C1D95 55%, #0E7490 85%, #1E1B4B); }
+.hero::after { animation: float 9s ease-in-out infinite; }
+.hero::before { content: ""; position: absolute; left: -60px; bottom: -120px; width: 260px; height: 260px;
+  border-radius: 50%; background: radial-gradient(circle, rgba(167,139,250,.35), transparent 65%);
+  animation: float 11s ease-in-out infinite reverse; }
+.hero h1 { background: linear-gradient(90deg, #fff 0%, #E0E7FF 40%, #fff 60%, #C7D2FE 100%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shine 6s linear infinite; }
+.live { display: inline-flex; align-items: center; gap: .45rem; font-size: .8rem; color: #A7F3D0;
+  background: rgba(16,185,129,.12); border: 1px solid rgba(52,211,153,.35); padding: .28rem .7rem;
+  border-radius: 999px; margin: .9rem .45rem 0 0; }
+.live i { width: 8px; height: 8px; border-radius: 50%; background: #34D399; animation: pulse 2s infinite; }
+.kpi, .card, .step, .field, .hbar, .total, .badge { animation: fadeUp .55s ease both; }
+[data-testid="stHorizontalBlock"] > div:nth-child(2) .kpi,
+[data-testid="stHorizontalBlock"] > div:nth-child(2) .card { animation-delay: .08s; }
+[data-testid="stHorizontalBlock"] > div:nth-child(3) .kpi { animation-delay: .16s; }
+[data-testid="stHorizontalBlock"] > div:nth-child(4) .kpi { animation-delay: .24s; }
+.steps .step:nth-child(2) { animation-delay: .06s; } .steps .step:nth-child(3) { animation-delay: .12s; }
+.steps .step:nth-child(4) { animation-delay: .18s; } .steps .step:nth-child(5) { animation-delay: .24s; }
+.kpi, .card, .step, .field { transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
+.kpi:hover, .card:hover, .step:hover, .field:hover { transform: translateY(-3px);
+  border-color: rgba(124,92,255,.55); box-shadow: 0 14px 34px -18px rgba(124,92,255,.75); }
+.kpi { position: relative; overflow: hidden; }
+.kpi::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2)); opacity: .85; }
+.hbar .t > div, .bar > div { transform-origin: left; animation: grow 1.1s cubic-bezier(.2,.8,.2,1) both; }
+.total { position: relative; overflow: hidden; }
+.total::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 35%, rgba(255,255,255,.10) 50%, transparent 65%);
+  background-size: 200% 100%; animation: shine 3.5s linear infinite; }
+header[data-testid="stHeader"] { background: rgba(11,16,32,.72); backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(148,163,184,.10); }
+[data-testid="stAppDeployButton"], [data-testid="stToolbarActions"] { display: none !important; }
+[data-testid="stExpander"] details { border-radius: 14px; border-color: rgba(148,163,184,.18); }
+[data-testid="stSegmentedControl"] button[aria-checked="true"],
+[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] {
+  background: linear-gradient(90deg, rgba(124,92,255,.35), rgba(6,182,212,.25)); }
+[data-testid="stPageLink"] a { border: 1px solid rgba(124,92,255,.45); border-radius: 12px;
+  padding: .55rem 1rem; background: rgba(124,92,255,.10); transition: all .2s ease; }
+[data-testid="stPageLink"] a:hover { background: linear-gradient(90deg, rgba(124,92,255,.35),
+  rgba(6,182,212,.25)); transform: translateX(3px); }
+::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: #27304A; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important;
+  transition: none !important; } }
 </style>
 """
+
+
+CURRENCY_SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£", "MAD": "DH", "MYR": "RM"}
+
+
+def format_money(amount: object, currency: str | None = None) -> str:
+    """Montant à la française : ``35,69 €``, ``1 234,50 DH``."""
+    try:
+        value = float(amount)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return str(amount)
+    text = f"{value:,.2f}".replace(",", " ").replace(".", ",")
+    symbol = CURRENCY_SYMBOLS.get((currency or "").upper(), currency or "")
+    if symbol in {"$", "£", "RM"}:
+        return f"{symbol} {text}"
+    return f"{text} {symbol}".strip()
 
 
 def inject_css() -> None:
@@ -235,6 +306,8 @@ def inject_css() -> None:
 def hero(kicker: str, title: str, text: str, chips: list[str] | None = None, small: bool = False) -> None:
     """Bandeau dégradé en haut de page."""
     chips_html = "".join(f'<span class="chip">{escape(chip)}</span>' for chip in chips or [])
+    if chips:
+        chips_html = '<span class="live"><i></i>Prêt · calcul local</span>' + chips_html
     st.markdown(
         f'<div class="hero{" small" if small else ""}"><div class="kicker">{escape(kicker)}</div>'
         f"<h1>{escape(title)}</h1><p>{text}</p>{chips_html}</div>",
@@ -367,6 +440,21 @@ def home_page() -> None:
         ]
     )
 
+    demo = ROOT / "docs" / "videos" / "demo_suivi.mp4"
+    if demo.is_file():
+        section("La démo en vidéo")
+        left, right = st.columns([3, 2])
+        left.video(str(demo), autoplay=True, muted=True, loop=True)
+        right.markdown(
+            '<div class="card"><h3>Ce qu\'on voit</h3><ul>'
+            "<li><b>ID ?</b> : nouveau visage, à l'essai pendant une seconde</li>"
+            "<li><b>ID 1, ID 2</b> : numéros définitifs, sans trou</li>"
+            "<li>La personne n° 2 <b>sort de l'image</b> puis revient : elle "
+            "retrouve le n° 2 (empreinte SFace 0,95)</li>"
+            "<li>En haut : images par seconde, personnes à l'écran et personnes vues</li>"
+            "</ul></div>",
+            unsafe_allow_html=True,
+        )
     section("Aperçu")
     g1, g2 = st.columns(2)
     for column, name, caption in (
@@ -719,6 +807,11 @@ def field_tile(column, name: str, field: dict | None) -> None:
     value = None if field is None else field["value"]
     if name == "payment_method" and value:
         value = PAYMENT_LABELS.get(value, value)
+    elif name == "vat" and value:
+        value = format_money(value)
+    elif name == "date" and value and len(str(value)) == 10:
+        year, month, day = str(value).split("-")
+        value = f"{day}/{month}/{year}"
     confidence = 0.0 if field is None or value in (None, "") else float(field["confidence"])
     shown = escape(str(value)) if value not in (None, "") else "non trouvé"
     evidence = escape((field or {}).get("evidence") or "")
@@ -820,14 +913,15 @@ def ocr_result(result: dict, document: Path, result_path: Path, name: str) -> No
         amount = total.get("value")
         st.markdown(
             f'<div class="total"><div class="l">Total payé</div><div class="v">'
-            f'{escape(f"{amount} {currency}".strip()) if amount else "non trouvé"}</div>'
+            f'{escape(format_money(amount, currency)) if amount else "non trouvé"}</div>'
             f'<div class="e" style="color:#C7D2FE;font-size:.8rem">'
             f'{escape(total.get("evidence") or "")}</div></div>',
             unsafe_allow_html=True,
         )
         checks = result.get("checks") or {}
         if checks.get("status") == "ok":
-            badge = ("ok", f"✓ Ticket cohérent : {checks['message']}")
+            label = "Total prouvé" if checks.get("source") == "paiement" else "Ticket cohérent"
+            badge = ("ok", f"✓ {label} : {checks['message']}")
         elif checks.get("status") == "ecart":
             badge = ("warn", f"⚠ À vérifier : {checks['message']}")
         else:

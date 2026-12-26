@@ -141,6 +141,9 @@ class InformationExtractor:
             vat=fields["vat"].value if "vat" in fields else None,
             rate=tax_rate(lines),
         )
+        proof = confirmed_total(lines, self.config)
+        if total is not None and proof is not None and _same_amount(total.value, proof[0]):
+            checks = _payment_checks(proof, checks)
         if total is not None and checks["status"] == "ok":
             # Deux sources indépendantes (le total imprimé et la somme des
             # articles) donnent le même montant : le total est quasi certain.
@@ -241,6 +244,7 @@ class InformationExtractor:
             if proof is not None:
                 LOGGER.info("Relecture %s : total prouve %s (%s).", variant, proof[0], proof[1])
                 result.fields["total"] = ExtractedField("total", proof[0], 0.97, proof[1], "rules")
+                result.checks = _payment_checks(proof, result.checks or {})
                 return _fill_missing(result, first)
             amount = line_total(repaired, self.config)
             if amount:
@@ -446,6 +450,26 @@ def _join_class(pairs: list[tuple[OcrLine, LinePrediction]]) -> ExtractedField:
     text = " ".join(line.text.strip() for line, _prediction in ordered)
     confidence = sum(prediction.confidence for _line, prediction in ordered) / len(ordered)
     return ExtractedField("address", text, confidence, ordered[0][0].text, "ml")
+
+
+def _same_amount(left: str | None, right: str | None) -> bool:
+    """Deux montants égaux au centime près."""
+    try:
+        return left is not None and right is not None and abs(float(left) - float(right)) < 0.005
+    except ValueError:
+        return False
+
+
+def _payment_checks(proof: tuple[str, str], checks: dict) -> dict:
+    """Contrôle réussi par le paiement (espèces - monnaie rendue = total).
+
+    La somme des articles peut rester fausse (un prix mal lu) : elle est
+    signalée dans le message, mais le total, lui, est prouvé.
+    """
+    message = f"total prouve par le paiement ({proof[1]})"
+    if checks.get("status") == "ecart":
+        message += " ; la somme des articles differe : un prix est mal lu"
+    return {**checks, "status": "ok", "message": message, "source": "paiement"}
 
 
 def _fill_missing(result: DocumentResult, first: DocumentResult) -> DocumentResult:

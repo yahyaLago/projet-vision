@@ -62,6 +62,17 @@ FIELD_LABELS = {
     "currency": "Devise",
 }
 PAYMENT = {"card": "Carte", "cash": "Espèces", "cheque": "Chèque", "mobile": "Mobile"}
+SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£", "MAD": "DH", "MYR": "RM"}
+
+
+def money(amount: object, currency: str = "") -> str:
+    """Montant à la française : ``35,69 €``."""
+    try:
+        text = f"{float(amount):,.2f}".replace(",", " ").replace(".", ",")  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return str(amount)
+    symbol = SYMBOLS.get(currency.upper(), currency)
+    return f"{symbol} {text}" if symbol in {"$", "£", "RM"} else f"{text} {symbol}".strip()
 
 
 # ---------------------------------------------------------------------------
@@ -166,28 +177,104 @@ def caption_frame(frame: np.ndarray, caption: str, kicker: str) -> np.ndarray:
     return out
 
 
-def write_video(frames: Iterable[np.ndarray], path: Path) -> Path:
-    """Encode en MP4 H.264 (lisible par PowerPoint, VLC, navigateurs).
+def ffmpeg() -> str | None:
+    """FFmpeg portable (``pip install imageio-ffmpeg``) ou celui du système."""
+    try:
+        import imageio_ffmpeg
 
-    Les images sont écrites au fil de l'eau : une longue vidéo ne tient pas en
-    mémoire (1280 x 720 x 3 octets = 2,7 Mo par image).
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        return shutil.which("ffmpeg")
+
+
+def write_video(frames: Iterable[np.ndarray], path: Path) -> Path:
+    """Encode en MP4 H.264 (lisible par PowerPoint, VLC, téléphones, navigateurs).
+
+    Les images sont écrites au fil de l'eau (une longue vidéo ne tient pas en
+    mémoire : 2,7 Mo par image) dans un MJPEG intermédiaire, puis FFmpeg le
+    convertit en H.264 (x264, qualité CRF 23, ``faststart``). Sans FFmpeg, la
+    vidéo reste en MPEG-4 (plus lourde, moins compatible).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"avc1"), FPS, (WIDTH, HEIGHT))
-    if not writer.isOpened():
-        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (WIDTH, HEIGHT))
+    encoder = ffmpeg()
+    temporary = path.with_suffix(".tmp.avi") if encoder else path
+    fourcc = cv2.VideoWriter_fourcc(*("MJPG" if encoder else "mp4v"))
+    writer = cv2.VideoWriter(str(temporary), fourcc, FPS, (WIDTH, HEIGHT))
     count = 0
     for frame in frames:
         writer.write(frame)
         count += 1
     writer.release()
-    print(f"  {path.name} : {count / FPS:.0f} s")
+    if encoder:
+        subprocess.run(
+            [encoder, "-y", "-loglevel", "error", "-i", str(temporary), "-c:v", "libx264",
+             "-preset", "medium", "-crf", "23",
+             # Plage de couleurs « TV » : le MJPEG est en plage pleine (yuvj), que
+             # PowerPoint et certains lecteurs affichent mal.
+             "-vf", "scale=in_range=full:out_range=limited,format=yuv420p",
+             "-color_range", "tv", "-movflags", "+faststart",
+             str(path)],
+            check=True,
+        )
+        temporary.unlink()
+    size = path.stat().st_size / 1e6
+    print(f"  {path.name} : {count / FPS:.0f} s, {size:.1f} Mo")
     return path
 
 
 # ---------------------------------------------------------------------------
 # Vidéos de suivi
 # ---------------------------------------------------------------------------
+
+
+def face_patch(path: Path, box: tuple[int, int, int, int], height: int) -> np.ndarray:
+    """Recadre une tête (avec marge) et la met à la hauteur voulue."""
+    x, y, w, h = box
+    crop = cv2.imread(str(path))[y : y + h, x : x + w]
+    return cv2.resize(crop, (int(w * height / h), height), interpolation=cv2.INTER_CUBIC)
+
+
+def build_demo_clip(path: Path, seconds: float = 12.0) -> Path:
+    """Scène de démonstration : A reste, B entre, sort de l'image puis revient.
+
+    Deux visages publics des exemples d'OpenCV (lena, messi5). B doit
+    retrouver son numéro à son retour : c'est la ré-identification (SFace).
+    """
+    samples = FACE_DIR / "data" / "samples"
+    person_a = face_patch(samples / "lena.jpg", (180, 150, 200, 260), 200)
+    person_b = face_patch(samples / "messi5.jpg", (205, 72, 72, 82), 200)
+    width, height, fps = 960, 540, 25
+    y, x = np.mgrid[0:height, 0:width]
+    room = np.dstack([40 + 30 * y / height, 45 + 20 * x / width, 55 + 25 * y / height])
+    room = room.astype(np.uint8)
+    cv2.rectangle(room, (0, 430), (width, height), (60, 70, 80), -1)  # sol
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (width, height))
+    total = int(seconds * fps)
+    for index in range(total):
+        t = index / fps
+        frame = room.copy()
+        # A : à gauche, avance très lentement, ne croise jamais B.
+        ax = int(90 + 10 * t)
+        frame[170 : 170 + person_a.shape[0], ax : ax + person_a.shape[1]] = person_a
+        # B : entre par la droite (1-3 s), s'arrête, ressort à droite (4,5-5,6 s),
+        # absent 2 s, revient par la droite (7,5-9 s) et reste.
+        parked = 600
+        if 1.0 <= t < 3.0:
+            bx = int(width - (width - parked) * (t - 1.0) / 2.0)
+        elif 3.0 <= t < 4.5 or t >= 9.0:
+            bx = parked
+        elif 4.5 <= t < 5.6:
+            bx = int(parked + (width - parked) * (t - 4.5) / 1.1)
+        elif 7.5 <= t < 9.0:
+            bx = int(width - (width - parked) * (t - 7.5) / 1.5)
+        else:
+            bx = width  # hors de l'image
+        right = min(bx + person_b.shape[1], width)
+        if right - bx > 40:
+            frame[150 : 150 + person_b.shape[0], bx:right] = person_b[:, : right - bx]
+        writer.write(frame)
+    writer.release()
+    return path
 
 
 def run_face(source: str, work: Path, extra: list[str] | None = None) -> Path:
@@ -292,7 +379,7 @@ def ticket_frames(image: np.ndarray, data: dict, label: str) -> list[np.ndarray]
             currency = fields.get("currency", {}).get("value") or ""
             draw.rounded_rectangle((right, 115, 1240, 235), radius=18, fill=(40, 34, 90), outline=ACCENT, width=2)
             draw.text((right + 22, 128), "TOTAL PAYÉ", font=font("bold", 18), fill=(199, 210, 254))
-            value = f"{total.get('value') or 'non trouvé'} {currency}".strip()
+            value = money(total.get("value"), currency) if total.get("value") else "non trouvé"
             draw.text((right + 22, 152), value, font=font("bold", 48), fill=(255, 255, 255))
         y = 255
         names = [name for name in FIELD_LABELS if name in fields]
@@ -300,6 +387,11 @@ def ticket_frames(image: np.ndarray, data: dict, label: str) -> list[np.ndarray]
             value = fields[name]["value"]
             if name == "payment_method" and value:
                 value = PAYMENT.get(value, value)
+            elif name == "vat" and value:
+                value = money(value)
+            elif name == "date" and value and len(str(value)) == 10:
+                year, month, day = str(value).split("-")
+                value = f"{day}/{month}/{year}"
             text = str(value) if value not in (None, "") else "—"
             draw.text((right, y), FIELD_LABELS[name], font=font("bold", 18), fill=MUTED)
             line = wrap(text, font("regular", 24), 560)[:1] or ["—"]
@@ -312,7 +404,10 @@ def ticket_frames(image: np.ndarray, data: dict, label: str) -> list[np.ndarray]
             message = checks.get("message") or ""
             colour = (52, 211, 153) if ok else (251, 191, 36)
             draw.rounded_rectangle((right, y + 10, 1240, y + 90), radius=14, outline=colour, width=2)
-            head = "Ticket cohérent" if ok else "À vérifier"
+            if ok and checks.get("source") == "paiement":
+                head = "Total prouvé par le paiement"
+            else:
+                head = "Ticket cohérent" if ok else "À vérifier"
             draw.text((right + 16, y + 18), head, font=font("bold", 22), fill=colour)
             for row, part in enumerate(wrap(message, font("regular", 17), 540)[:2]):
                 draw.text((right + 16, y + 48 + row * 20), part, font=font("regular", 17), fill=TEXT)
@@ -380,14 +475,23 @@ def interface_video(out: Path, url: str) -> Path | None:
     with tempfile.TemporaryDirectory() as folder:
         for page, caption in pages:
             shot = Path(folder) / f"{page or 'accueil'}.png"
-            subprocess.run(
-                [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-                 "--window-size=1440,1800", "--virtual-time-budget=40000",
-                 f"--user-data-dir={folder}/profile", f"--screenshot={shot}", f"{url}/{page}"],
-                check=False, capture_output=True, timeout=180,
-            )
-            image = cv2.imread(str(shot))
+            image = None
+            for attempt in range(4):
+                subprocess.run(
+                    [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                     "--window-size=1440,1800", f"--virtual-time-budget={30000 + 20000 * attempt}",
+                     f"--user-data-dir={folder}/profile{attempt}", f"--screenshot={shot}",
+                     f"{url}/{page}"],
+                    check=False, capture_output=True, timeout=240,
+                )
+                image = cv2.imread(str(shot))
+                # Page chargée = thème sombre. Une capture claire est le squelette
+                # gris affiché pendant le chargement : on recommence.
+                if image is not None and float(image.mean()) < 90:
+                    break
+                image = None
             if image is None:
+                print(f"  page {page or 'accueil'} : capture impossible (interface lancée ?)")
                 continue
             # Défilement vertical lent sur la page entière.
             view = int(image.shape[1] * 580 / 1200)
@@ -414,15 +518,17 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     print(f"Vidéos dans {out}")
     made: list[Path] = []
-    made.append(
-        tracking_video(
-            "synthetic", out / "1_suivi_demo.mp4", "Démo 1",
-            "Compter et suivre les clients",
-            "Chaque visage reçoit un numéro. Une personne qui sort puis revient retrouve "
-            "son numéro grâce à l'empreinte de son visage (SFace).",
-            "Cadre plein = visage détecté · pointillés = position estimée · ID ? = visage à l'essai",
+    with tempfile.TemporaryDirectory() as folder:
+        clip = build_demo_clip(Path(folder) / "scene.avi")
+        made.append(
+            tracking_video(
+                str(clip), out / "1_suivi_demo.mp4", "Démo 1",
+                "Compter et suivre les clients",
+                "Deux personnes. La seconde sort de l'image puis revient : elle "
+                "retrouve son numéro grâce à l'empreinte de son visage (SFace).",
+                "Cadre plein = visage détecté · ID ? = visage à l'essai · le n° 2 revient en n° 2",
+            )
         )
-    )
     if args.webcam:
         made.append(
             tracking_video(
