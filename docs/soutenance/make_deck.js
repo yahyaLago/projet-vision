@@ -140,7 +140,8 @@ s.addNotes("Back-end : backend/face_tracking et backend/ocr_extraction, chacun a
 // 4. Suivi -------------------------------------------------------------------
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Méthode" });
 title(s, "Suivi des clients", "Un numéro par personne, retrouvé au retour");
-s.addImage({ path: IMG("suivi_reid.jpg"), x: 0.6, y: 1.9, w: 7.2, h: 4.05, rounding: false });
+s.addImage({ path: IMG("suivi_reid.jpg"), x: 0.6, y: 1.9, w: 7.2, h: 4.05, rounding: false,
+  altText: "Suivi de deux visages publics : la personne 2 sort puis revient avec le même numéro" });
 card(s, 8.15, 1.9, 4.6, 4.05, "Comment", bullets([
   "Un nouveau visage est « à l'essai » une seconde (orange)",
   "Confirmé, il reçoit le numéro suivant, sans trou",
@@ -166,7 +167,8 @@ s.addNotes("Ablation : on retire chaque brique une à une. Sans ré-identificati
 // 6. OCR -------------------------------------------------------------------------
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Résultats" });
 title(s, "Lecture de tickets", "Du ticket à la fiche, vérifiée par le calcul");
-s.addImage({ path: IMG("exemple_ocr.png"), x: 0.6, y: 1.9, w: 7.6, h: 4.275 });
+s.addImage({ path: IMG("exemple_ocr.png"), x: 0.6, y: 1.9, w: 7.6, h: 4.275,
+  altText: "Ticket généré et fiche extraite : société, date, total 27,60 euros" });
 card(s, 8.55, 1.9, 4.2, 4.275, "Trois sources pour le total", bullets([
   "La ligne « TOTAL A PAYER »",
   "Espèces − monnaie rendue",
@@ -192,7 +194,8 @@ s.addNotes("Sur les images compressées, la date passe de 17 % à 83 % grâce à
 pres.addSection({ title: "Produit" });
 s = pres.addSlide({ masterName: "CONTENU", sectionTitle: "Produit" });
 title(s, "L'interface", "Une application web locale en cinq pages");
-s.addImage({ path: IMG("interface.png"), x: 0.6, y: 1.9, w: 5.8, h: 4.75 });
+s.addImage({ path: IMG("ecrans/accueil_haut.jpg"), x: 0.6, y: 1.9, w: 5.8, h: 4.75,
+  altText: "Page d'accueil de l'interface web, avec les cinq pages en haut" });
 card(s, 6.75, 1.9, 6.0, 4.75, "Accueil · Clients · Tickets · Bilan · Résultats", bullets([
   "Tableau de bord : personnes, présence, zones chaudes",
   "Bilan : taux de conversion et panier moyen",

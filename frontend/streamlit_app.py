@@ -400,7 +400,7 @@ def home_page() -> None:
         "Compter les clients, mesurer leur temps de présence et reconnaître ceux "
         "qui reviennent ; lire automatiquement les tickets de caisse. Le tout sur "
         "un PC ordinaire, sans carte graphique ni service en ligne.",
-        ["100 % local", "Sans GPU", "OpenCV · YuNet · SFace", "Tesseract OCR", "130+ tests"],
+        ["100 % local", "Sans GPU", "OpenCV · YuNet · SFace", "Tesseract OCR", "157 tests"],
     )
     k1, k2, k3, k4 = st.columns(4)
     kpi(k1, "Suivi · IDF1", "0,74", "vidéo réelle annotée (MOTA 0,87)")

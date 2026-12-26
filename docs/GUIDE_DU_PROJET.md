@@ -153,11 +153,13 @@ Le thème sombre est dans `.streamlit/config.toml` (racine), lu au lancement.
 | Fichier | Rôle |
 | --- | --- |
 | `README.md` | Présentation, installation, utilisation de chaque partie, résultats. |
-| `docs/RAPPORT.md` | Rapport détaillé : méthodes, problèmes rencontrés et solutions, évaluation, limites. |
+| `docs/RAPPORT.md` | Rapport détaillé (source) : méthodes, problèmes rencontrés et solutions, évaluation, limites, captures d'écran. |
+| `docs/Rapport_projet_vision.pdf`, `.docx` | Le même rapport en PDF et en Word, avec page de titre et figures. |
+| `docs/make_report.py` | Régénère le Word et le PDF à partir de `RAPPORT.md` (Windows, Word installé). |
 | `docs/GUIDE_DU_PROJET.md` | Ce guide. |
 | `docs/soutenance/soutenance_projet_vision.pptx` | Diaporama de soutenance (11 diapositives, notes de l'orateur). |
 | `docs/soutenance/make_deck.js` | Programme qui fabrique le diaporama (pptxgenjs), pour le refaire après une modification. |
-| `docs/images/`, `docs/videos/demo_suivi.mp4` | Illustrations et vidéo de démonstration, faites uniquement avec des images publiques (exemples d'OpenCV, tickets générés). |
+| `docs/images/` (dont `ecrans/`, captures de l'interface), `docs/videos/demo_suivi.mp4` | Illustrations et vidéo de démonstration, faites uniquement avec des images publiques (exemples d'OpenCV, tickets générés). |
 | `scripts/make_demo_videos.py` | Fabrique les vidéos de soutenance (suivi, webcam, OCR, interface) en MP4 lisible par PowerPoint. |
 | `.github/workflows/tests.yml` | À chaque envoi sur GitHub : style et tests des deux moteurs (Python 3.11 et 3.13), tests de l'interface, construction de l'image Docker et lancement dans le conteneur. |
 | `Dockerfile`, `.dockerignore` | Image unique (Tesseract, Poppler, modèles inclus) : `docker build -t projet-vision .` puis `docker run -p 8501:8501 projet-vision`. |

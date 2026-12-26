@@ -1,8 +1,9 @@
 # Rapport de projet : analyse d'un point de vente par vision par ordinateur
 
-**Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · **Année :** 2026
-**Dépôt :** https://github.com/yahyaLago/projet-vision
-**Diaporama de soutenance :** [docs/soutenance/soutenance_projet_vision.pptx](soutenance/soutenance_projet_vision.pptx)
+**Auteurs :** Yahya Baid · Wenn Bouka · Ahmed Raoui · **Année :** 2026  
+**Dépôt :** https://github.com/yahyaLago/projet-vision  
+**Versions du rapport :** [Word](Rapport_projet_vision.docx) · [PDF](Rapport_projet_vision.pdf) · Markdown (ce fichier)  
+**Diaporama de soutenance :** [docs/soutenance/soutenance_projet_vision.pptx](soutenance/soutenance_projet_vision.pptx)  
 **Guide fichier par fichier :** [docs/GUIDE_DU_PROJET.md](GUIDE_DU_PROJET.md)
 
 ---
@@ -77,6 +78,10 @@ n'entrent pas en collision. Le rôle de chaque fichier est détaillé dans le
 | Empreinte | **SFace** | 128 nombres par visage, alignés grâce aux 5 points ; même personne ⇔ cosinus ≥ 0,363 |
 | Identité | mémoire + galeries | une piste perdue reste 90 images en mémoire ; un visage qui revient et ressemble reprend son numéro |
 
+![Suivi et ré-identification](images/suivi_reid.jpg)
+
+*Figure 1 — Démonstration avec des visages publics (exemples d'OpenCV) : la personne n° 2 sort de l'image puis revient ; elle retrouve son numéro grâce à son empreinte SFace (similarité 0,95).*
+
 ### 3.2 Problèmes rencontrés et solutions
 
 Les essais réels à la webcam ont révélé des défauts que la séquence synthétique ne
@@ -116,6 +121,10 @@ non comptée n'est visible que sur 2 images, moins que la période d'essai : c'e
 choix assumé, qui évite de compter des fragments.
 
 **Vitesse :** environ 15 images par seconde à la webcam, sur processeur seul.
+
+![Trajectoires](images/trajectoires.png)
+
+*Figure 2 — Trajectoires des centres des visages, exportées en CSV et en image.*
 
 ## 4. Module 2 : lecture des tickets de caisse
 
@@ -189,6 +198,10 @@ Sur les images WhatsApp, avant les améliorations : société 83 %, **date 17 %*
 Chaque modification a été vérifiée sur SROIE : une règle d'arbitrage qui faisait perdre
 2 points sur le total a été corrigée jusqu'à retrouver 0,89.
 
+![Exemple de fiche extraite](images/exemple_ocr.png)
+
+*Figure 3 — Ticket généré (Marjane) et fiche extraite : société, date, total 27,60 €, paiement, articles.*
+
 ## 5. Interface web
 
 Une application **Streamlit** locale (http://localhost:8501), thème sombre, en cinq pages :
@@ -205,6 +218,22 @@ Une application **Streamlit** locale (http://localhost:8501), thème sombre, en 
 - **Bilan** : les deux modules réunis (voir 5.2) ;
 - **Résultats** : toutes les mesures ci-dessus et les limites.
 
+![Page d'accueil](images/ecrans/accueil.jpg)
+
+*Figure 4 — Page d'accueil : chiffres clés mesurés, les deux chaînes de traitement et l'aperçu en onglets.*
+
+![Page Clients](images/ecrans/clients.jpg)
+
+*Figure 5 — Page Clients : choix de la source (webcam, vidéo, photo, démonstration) et réglages avancés.*
+
+![Page Tickets](images/ecrans/tickets.jpg)
+
+*Figure 6 — Page Tickets : dépôt d'une image ou d'un PDF.*
+
+![Page Résultats](images/ecrans/resultats.jpg)
+
+*Figure 7 — Page Résultats : mesures sur données réelles (suivi, ablation, OCR).*
+
 ### 5.1 Zones chaudes
 
 Chaque image où un visage numéroté est vu dépose une tache de chaleur à la position de
@@ -215,6 +244,10 @@ Le commerçant voit où les clients s'arrêtent, donc où placer les promotions.
 fragments en période d'essai (fausses détections) ne comptent pas. Sur la vidéo de
 démonstration, la personne restée à gauche occupe 62 % du temps, celle qui passe à
 droite 38 %.
+
+![Zones chaudes](images/zones_chaudes.jpg)
+
+*Figure 8 — Zones chaudes sur la vidéo de démonstration : 62 % du temps à gauche, 38 % à droite.*
 
 ### 5.2 Bilan du point de vente
 
@@ -229,6 +262,10 @@ Un ticket sans total compte comme un achat, mais pas dans le chiffre d'affaires,
 est signalé. Une conversion supérieure à 100 % est signalée aussi (clients non vus par la
 caméra, ou tickets d'une autre période). L'exemple intégré (12 tickets de test, 30
 clients) donne une conversion de 40 %.
+
+![Page Bilan](images/ecrans/bilan.jpg)
+
+*Figure 9 — Page Bilan : nombre de clients, dépôt de plusieurs tickets, bouton « Exemple ».*
 
 ## 6. Qualité logicielle
 
@@ -281,7 +318,7 @@ clients) donne une conversion de 40 %.
 ```bash
 # Installation (voir README) puis, depuis la racine :
 streamlit run frontend/streamlit_app.py                        # interface
-cd backend/face_tracking && python -m pytest -q                   # 64 tests
+cd backend/face_tracking && python -m pytest -q                   # 68 tests
 cd backend/ocr_extraction && python -m pytest -q                  # 79 tests
 python backend/ocr_extraction/scripts/score_rules.py              # SROIE (texte officiel)
 python backend/ocr_extraction/scripts/score_test_receipts.py      # tickets français générés
