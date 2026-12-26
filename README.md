@@ -23,6 +23,9 @@ Les deux applications sont **indépendantes** : on peut utiliser l'une sans l'au
 
 ---
 
+
+> **Soutenance :** [rapport détaillé](docs/RAPPORT.md) · [diaporama PowerPoint](docs/soutenance/soutenance_projet_vision.pptx) · [vidéo de démonstration](docs/videos/demo_suivi.mp4)
+
 ## Sommaire
 
 1. [Démarrage rapide](#démarrage-rapide)
